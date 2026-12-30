@@ -82,8 +82,12 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await page.keyboard.press('ShiftLeft');
     await page.waitForTimeout(260);
 
-    // Spawn Quiz Gate and verify HUD Quiz Banner + non-overlapping layout
-    await page.evaluate(() => window.__RING_FIT_DEBUG__?.spawnQuizNow(false));
+    // Spawn 3D Track Monster + Golden Spring High-Jump Pad & capture action shot!
+    await page.evaluate(() => {
+      window.__RING_FIT_DEBUG__?.spawnMonsterNow(0);
+      window.__RING_FIT_DEBUG__?.spawnSpringHighJumpNow(2);
+      window.__RING_FIT_DEBUG__?.spawnQuizNow(false);
+    });
     await expect(page.locator('#quiz-banner')).toBeVisible();
     await page.waitForTimeout(350);
 
@@ -112,15 +116,29 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await expect(page.locator('#hud-streak-chip')).toHaveClass(/fever/);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/03-desktop-fever-surge.png` });
 
-    // Trigger Wrong Answer -> verify 2.5s Visual Coin Array Teaching Popup appears with coin blocks!
+    // Trigger Wrong Answer -> verify unhurried 2-MC-question + concise text explanation flow!
     await page.evaluate(() => {
       window.__RING_FIT_DEBUG__?.spawnQuizNow(false);
       window.__RING_FIT_DEBUG__?.resolveCurrentGate(false);
     });
     await expect(page.locator('#teaching-overlay')).toHaveClass(/active/);
-    await expect(page.locator('.array-coin-block').first()).toBeVisible();
-    await page.waitForTimeout(450);
-    await page.screenshot({ path: `${SCREENSHOT_DIR}/04-desktop-wrong-visual-array.png` });
+    await expect(page.locator('#rem-badge')).toContainText('1 / 2');
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/04a-desktop-wrong-mc-step1.png` });
+
+    // Complete Question 1 -> advances to Question 2
+    await page.locator('#rem-options button[data-correct="true"]').click();
+    await expect(page.locator('#rem-badge')).toContainText('2 / 2');
+    // Complete Question 2 -> reveals concise text explanation + Continue button
+    await page.locator('#rem-options button[data-correct="true"]').click();
+    await expect(page.locator('#rem-explain-panel')).toBeVisible();
+    await expect(page.locator('#btn-teaching-continue')).toBeVisible();
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/04b-desktop-wrong-explanation.png` });
+
+    // Click Continue -> smoothly resumes playing!
+    await page.locator('#btn-teaching-continue').click();
+    await expect(page.locator('#teaching-overlay')).not.toHaveClass(/active/);
 
     // Verify mistake fact was recorded and end report card displays dual badges cleanly
     await page.evaluate(() => window.__RING_FIT_DEBUG__?.finishGameNow());

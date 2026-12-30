@@ -245,6 +245,10 @@
               <i data-lucide="coins"></i>
               <span id="hud-coins">0</span>
             </div>
+            <div class="stat-pill stat-monsters" title="擊敗怪獸數">
+              <span aria-hidden="true">👾</span>
+              <span id="hud-monsters">0</span>
+            </div>
             <div class="streak-chip" id="hud-streak-chip">
               <canvas
                 id="hud-pixel-badge"
@@ -397,17 +401,34 @@
         </div>
       </section>
 
-      <!-- 6. Wrong Answer 2.5s Visual Array Teaching Popup -->
+      <!-- 6. Wrong Answer Interactive 2-Question Remediation + Concise Explanation -->
       <section id="teaching-overlay" class="overlay-screen overlay-scrim" aria-live="assertive">
         <div class="teaching-card" id="teaching-card">
-          <div class="teaching-header">
-            <span class="pill-tag pill-amber">停一停・睇清楚口訣！</span>
-            <span class="teaching-countdown" id="teaching-timer">2.5s</span>
+          <div class="teaching-stepper" aria-label="答錯溫習步驟">
+            <span class="step-pill active" id="rem-step-1">1 拆步提示</span>
+            <span class="step-pill" id="rem-step-2">2 再答一次</span>
+            <span class="step-pill" id="rem-step-3">3 口訣解說</span>
           </div>
-          <div class="teaching-equation" id="teaching-equation">3 × 4 = 12</div>
-          <p class="teaching-explanation" id="teaching-explanation">3 行 × 每行 4 粒金幣，一共有 12 粒！</p>
-          <div class="coin-array-stage" id="coin-array-stage" aria-label="發光金幣積木方陣"></div>
-          <div class="teaching-footer">呢題已加入「溫習強化池」，陣間再挑戰一次！</div>
+
+          <!-- Step 1 & Step 2 Multiple-Choice View -->
+          <div id="rem-quiz-panel" class="rem-panel">
+            <div class="pill-tag pill-amber" id="rem-badge">第 1 / 2 題・拆步小提示</div>
+            <h2 class="rem-prompt" id="rem-prompt">已知 6 × 6 = 36，咁 6 × 7 要再加幾多？</h2>
+            <div class="rem-options" id="rem-options" role="group" aria-label="選擇題選項"></div>
+            <p class="rem-hint" id="rem-hint">按選項（或鍵盤 1 / 2 / 3）作答，唔使急！</p>
+          </div>
+
+          <!-- Step 3 Concise Text Explanation View -->
+          <div id="rem-explain-panel" class="rem-panel hidden">
+            <div class="pill-tag pill-emerald">答對晒兩題・記實口訣！</div>
+            <div class="teaching-equation" id="teaching-equation">6 × 7 = 42</div>
+            <p class="teaching-explanation" id="teaching-explanation">
+              因為 6 × 6 = 36，再加多 1 個 6（36 + 6 = 42），所以 6 × 7 = 42！
+            </p>
+            <button type="button" id="btn-teaching-continue" class="btn-primary btn-lg">
+              <i data-lucide="play"></i> 明白啦，繼續起跑！
+            </button>
+          </div>
         </div>
       </section>
 
@@ -497,6 +518,7 @@
                 </div>
               </div>
               <div class="fitness-footer-row">
+                <span>👾 怪獸：<strong id="res-monsters">0</strong></span>
                 <span><i data-lucide="coins"></i> 金幣：<strong id="res-coins">0</strong></span>
                 <span><i data-lucide="trophy"></i> 總分：<strong id="res-score">0</strong></span>
                 <span><i data-lucide="route"></i> 距離：<strong id="res-distance">0m</strong></span>

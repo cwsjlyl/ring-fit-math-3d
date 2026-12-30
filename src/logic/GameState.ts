@@ -29,6 +29,7 @@ export interface GameConfig {
 export interface ExerciseStats {
   steps: number;
   jumps: number;
+  superJumps: number;
   squats: number;
   distanceMeters: number;
 }
@@ -49,6 +50,7 @@ export class GameState {
 
   public score = 0;
   public coins = 0;
+  public monstersDefeated = 0;
   public streak = 0;
   public maxStreak = 0;
   public feverActive = false;
@@ -68,12 +70,10 @@ export class GameState {
   public bossDefeated = false;
   public bossCharge = 0; // 0..100 built by fast running
 
-  // Wrong answer teaching pause timer (2.5s)
-  public teachingTimerSec = 0;
-
   public exercise: ExerciseStats = {
     steps: 0,
     jumps: 0,
+    superJumps: 0,
     squats: 0,
     distanceMeters: 0,
   };
@@ -81,6 +81,7 @@ export class GameState {
   public resetForNewGame(): void {
     this.score = 0;
     this.coins = 0;
+    this.monstersDefeated = 0;
     this.streak = 0;
     this.maxStreak = 0;
     this.feverActive = false;
@@ -95,11 +96,11 @@ export class GameState {
     this.bossActive = false;
     this.bossDefeated = false;
     this.bossCharge = 0;
-    this.teachingTimerSec = 0;
 
     this.exercise = {
       steps: 0,
       jumps: 0,
+      superJumps: 0,
       squats: 0,
       distanceMeters: 0,
     };
@@ -109,6 +110,19 @@ export class GameState {
     const multiplier = this.feverActive ? 2 : 1;
     this.coins += amount;
     this.score += 10 * amount * multiplier;
+  }
+
+  public recordMonsterDefeat(): void {
+    const multiplier = this.feverActive ? 2 : 1;
+    this.monstersDefeated += 1;
+    this.coins += 3;
+    this.score += 150 * multiplier;
+  }
+
+  public recordSkyRingBonus(): void {
+    const multiplier = this.feverActive ? 2 : 1;
+    this.coins += 5;
+    this.score += 120 * multiplier;
   }
 
   public recordCorrectAnswer(isBossUltimate = false): { triggeredFever: boolean } {

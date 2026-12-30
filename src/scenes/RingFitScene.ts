@@ -63,9 +63,42 @@ interface TreeSlot {
   paletteIndex: number;
 }
 
+interface TrackMonsterItem {
+  group: THREE.Group;
+  targetRing: THREE.Mesh;
+  lane: LaneIndex;
+  z: number;
+  active: boolean;
+  defeated: boolean;
+  bumped: boolean;
+  flyVel: THREE.Vector3;
+  phase: number;
+}
+
+interface SpringPadItem {
+  group: THREE.Group;
+  lane: LaneIndex;
+  z: number;
+  active: boolean;
+  triggered: boolean;
+}
+
+interface SkyRingItem {
+  group: THREE.Group;
+  lane: LaneIndex;
+  y: number;
+  z: number;
+  active: boolean;
+  collected: boolean;
+}
+
 export interface SceneCallbacks {
   onCoinCollected: (pos: THREE.Vector3) => void;
   onObstacleHit: (kind: 'hurdle' | 'overhead', pos: THREE.Vector3) => void;
+  onMonsterDefeated: (method: 'jump' | 'sprint', pos: THREE.Vector3) => void;
+  onMonsterBumped: (pos: THREE.Vector3) => void;
+  onSpringLaunched: (pos: THREE.Vector3) => void;
+  onSkyRingCollected: (pos: THREE.Vector3) => void;
   onGateEntered: (question: MathQuestion, chosenLane: LaneIndex, pos: THREE.Vector3) => void;
   onQuizGateSpawned: (question: MathQuestion) => void;
   onPreQuizClearNotice: () => void;
@@ -87,7 +120,7 @@ const TRACK_LENGTH = 176;
  * - Ancient Stone Ruin Watchtowers (ivy vines, wooden scaffolding, ropes, waving orange flags)
  * - Glowing Landmark Lantern Pillars (dark metal base + floating white energy ring)
  * - Shimmering turquoise river w/ foam banks flowing from a distant cascading waterfall
- * - Floating fantasy sky islands + 5s pre-quiz obstacle clearing + 280ms input buffering
+ * - Floating fantasy sky islands + Track Monster battles + Golden Spring High-Jump Pads & Sky Rings
  */
 export class RingFitScene {
   public readonly scene: THREE.Scene;
@@ -136,6 +169,9 @@ export class RingFitScene {
   // Object Pools
   private readonly hurdlePool: ObjectPool<ObstacleItem>;
   private readonly overheadPool: ObjectPool<ObstacleItem>;
+  private readonly monsterPool: ObjectPool<TrackMonsterItem>;
+  private readonly springPool: ObjectPool<SpringPadItem>;
+  private readonly skyRingPool: ObjectPool<SkyRingItem>;
   private readonly gatePool: ObjectPool<ActiveQuizGate>;
   private activeGate: ActiveQuizGate | null = null;
 
@@ -156,6 +192,8 @@ export class RingFitScene {
 
   // Spawning & Quiz timing
   private obstacleSpawnTimer = 1.6;
+  private monsterSpawnTimer = 3.2;
+  private springSpawnTimer = 5.4;
   private coinSpawnTimer = 0.7;
   private quizCooldownSec = 10.5;
   private preQuizCleared = false;
@@ -272,6 +310,58 @@ export class RingFitScene {
       },
     });
 
+    this.monsterPool = new ObjectPool<TrackMonsterItem>({
+      initialSize: 4,
+      create: () => this.createTrackMonster(),
+      onAcquire: (m) => {
+        m.active = true;
+        m.defeated = false;
+        m.bumped = false;
+        m.flyVel.set(0, 0, 0);
+        m.group.rotation.set(0, 0, 0);
+        m.group.scale.setScalar(1);
+        m.group.visible = true;
+      },
+      onRelease: (m) => {
+        m.active = false;
+        m.group.visible = false;
+        m.group.position.set(0, -30, 30);
+      },
+      onDispose: (m) => this.scene.remove(m.group),
+    });
+
+    this.springPool = new ObjectPool<SpringPadItem>({
+      initialSize: 3,
+      create: () => this.createSpringPad(),
+      onAcquire: (s) => {
+        s.active = true;
+        s.triggered = false;
+        s.group.visible = true;
+      },
+      onRelease: (s) => {
+        s.active = false;
+        s.group.visible = false;
+        s.group.position.set(0, -30, 30);
+      },
+      onDispose: (s) => this.scene.remove(s.group),
+    });
+
+    this.skyRingPool = new ObjectPool<SkyRingItem>({
+      initialSize: 4,
+      create: () => this.createSkyBonusRing(),
+      onAcquire: (r) => {
+        r.active = true;
+        r.collected = false;
+        r.group.visible = true;
+      },
+      onRelease: (r) => {
+        r.active = false;
+        r.group.visible = false;
+        r.group.position.set(0, -30, 30);
+      },
+      onDispose: (r) => this.scene.remove(r.group),
+    });
+
     // 6. Articulated Athletic Player Avatar (supports Mixamo player.glb or procedural runner)
     this.player = new PlayerAvatar(assets.models.player);
     this.scene.add(this.player.root);
@@ -301,6 +391,9 @@ export class RingFitScene {
     this.player.reset();
     this.hurdlePool.releaseAll();
     this.overheadPool.releaseAll();
+    this.monsterPool.releaseAll();
+    this.springPool.releaseAll();
+    this.skyRingPool.releaseAll();
     this.gatePool.releaseAll();
     this.activeGate = null;
 
@@ -310,6 +403,8 @@ export class RingFitScene {
     this.syncCoinsInstanceBuffer(0);
 
     this.obstacleSpawnTimer = 2.0;
+    this.monsterSpawnTimer = 3.2;
+    this.springSpawnTimer = 5.4;
     this.coinSpawnTimer = 1.0;
     this.quizCooldownSec = 9.5;
     this.preQuizCleared = false;
@@ -342,6 +437,32 @@ export class RingFitScene {
     this.overheadPool.forEachActive((o) => {
       if (o.z < 2) this.overheadPool.release(o);
     });
+    this.monsterPool.forEachActive((m) => {
+      if (!m.defeated && m.z < 2) this.monsterPool.release(m);
+    });
+  }
+
+  public spawnMonsterNow(lane: LaneIndex = 1, z = -34): void {
+    const m = this.monsterPool.acquire();
+    m.lane = lane;
+    m.z = z;
+    m.group.position.set(LANE_X[lane], 0, z);
+  }
+
+  public spawnSpringHighJumpNow(lane: LaneIndex = 1, z = -28): void {
+    const pad = this.springPool.acquire();
+    pad.lane = lane;
+    pad.z = z;
+    pad.group.position.set(LANE_X[lane], 0.04, z);
+
+    // Floating high-altitude sky ring + coin arc rewarding the big jump!
+    const ring = this.skyRingPool.acquire();
+    ring.lane = lane;
+    ring.y = 3.25;
+    ring.z = z - 8.5;
+    ring.group.position.set(LANE_X[lane], ring.y, ring.z);
+
+    this.spawnCoinRibbon(lane, z - 4.5, 4, 3.15);
   }
 
   public registerBufferedJump(): void {
@@ -479,16 +600,30 @@ export class RingFitScene {
       }
     }
 
-    // 4. Spawn & update obstacles
+    // 4. Spawn & update obstacles, track monsters & high-jump spring pads
     const canSpawnObstacles = !this.preQuizCleared && !this.activeGate && !isBossActive;
     if (canSpawnObstacles) {
       this.obstacleSpawnTimer -= dt;
       if (this.obstacleSpawnTimer <= 0) {
-        this.obstacleSpawnTimer = Math.max(1.25, 2.35 - runIntensity * 0.55);
+        this.obstacleSpawnTimer = Math.max(1.35, 2.5 - runIntensity * 0.55);
         this.spawnRandomObstacle();
+      }
+      this.monsterSpawnTimer -= dt;
+      if (this.monsterSpawnTimer <= 0) {
+        this.monsterSpawnTimer = 6.2;
+        const mLane = Math.floor(Math.random() * 3) as LaneIndex;
+        this.spawnMonsterNow(mLane, -74);
+      }
+      this.springSpawnTimer -= dt;
+      if (this.springSpawnTimer <= 0) {
+        this.springSpawnTimer = 8.4;
+        const sLane = Math.floor(Math.random() * 3) as LaneIndex;
+        this.spawnSpringHighJumpNow(sLane, -76);
       }
     }
     this.updateObstacles(dt, worldSpeed, lane, posture);
+    this.updateTrackMonsters(dt, worldSpeed, lane, runIntensity, feverActive);
+    this.updateSpringsAndSkyRings(dt, worldSpeed, lane);
 
     // 5. Spawn & update InstancedMesh coins
     this.coinSpawnTimer -= dt;
@@ -1534,9 +1669,220 @@ export class RingFitScene {
     return res;
   }
 
+  private createTrackMonster(): TrackMonsterItem {
+    const group = new THREE.Group();
+    const bodyMat = this.track(new THREE.MeshStandardMaterial({ color: 0xc026d3, roughness: 0.42 }));
+    const bellyMat = this.track(new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.55 }));
+    const hornMat = this.track(new THREE.MeshStandardMaterial({ color: 0xff6b35, roughness: 0.35 }));
+    const eyeWMat = this.track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25 }));
+    const pupilMat = this.track(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2 }));
+    const ringMat = this.track(
+      new THREE.MeshBasicMaterial({ color: 0xff9f1c, transparent: true, opacity: 0.85 }),
+    );
+
+    const body = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.76, 14, 12)), bodyMat);
+    body.position.y = 0.82;
+    body.scale.set(1.08, 0.94, 0.95);
+    body.castShadow = true;
+    const belly = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.48, 12, 10)), bellyMat);
+    belly.position.set(0, 0.72, 0.46);
+    group.add(body, belly);
+
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.17, 10, 8)), eyeWMat);
+      eye.position.set(side * 0.28, 1.05, 0.62);
+      const pupil = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.08, 8, 8)), pupilMat);
+      pupil.position.set(side * 0.28, 1.04, 0.75);
+      const horn = new THREE.Mesh(this.track(new THREE.ConeGeometry(0.16, 0.48, 7)), hornMat);
+      horn.position.set(side * 0.44, 1.56, 0.05);
+      horn.rotation.z = -side * 0.35;
+      const arm = new THREE.Mesh(this.track(new THREE.CapsuleGeometry(0.14, 0.36, 4, 8)), bodyMat);
+      arm.position.set(side * 0.82, 0.88, 0.12);
+      arm.rotation.z = side * 0.65;
+      group.add(eye, pupil, horn, arm);
+    }
+
+    const targetRing = new THREE.Mesh(this.track(new THREE.TorusGeometry(1.02, 0.07, 8, 22)), ringMat);
+    targetRing.position.set(0, 0.95, 0.18);
+    group.add(targetRing);
+
+    group.visible = false;
+    this.scene.add(group);
+    return {
+      group,
+      targetRing,
+      lane: 1,
+      z: 30,
+      active: false,
+      defeated: false,
+      bumped: false,
+      flyVel: new THREE.Vector3(),
+      phase: Math.random() * Math.PI * 2,
+    };
+  }
+
+  private createSpringPad(): SpringPadItem {
+    const group = new THREE.Group();
+    const baseMat = this.track(new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35, metalness: 0.3 }));
+    const padMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.65,
+        roughness: 0.25,
+      }),
+    );
+    const glowMat = this.track(
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.8 }),
+    );
+
+    const base = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.92, 1.05, 0.2, 16)), baseMat);
+    base.position.y = 0.1;
+    const topDisc = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.76, 0.76, 0.14, 16)), padMat);
+    topDisc.position.y = 0.28;
+    const halo = new THREE.Mesh(this.track(new THREE.TorusGeometry(0.98, 0.075, 8, 24)), glowMat);
+    halo.rotation.x = Math.PI * 0.5;
+    halo.position.y = 0.22;
+    group.add(base, topDisc, halo);
+
+    group.visible = false;
+    this.scene.add(group);
+    return { group, lane: 1, z: 30, active: false, triggered: false };
+  }
+
+  private createSkyBonusRing(): SkyRingItem {
+    const group = new THREE.Group();
+    const ringMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xffd166,
+        emissive: 0xff9f1c,
+        emissiveIntensity: 0.95,
+        metalness: 0.55,
+        roughness: 0.2,
+      }),
+    );
+    const starMat = this.track(
+      new THREE.MeshBasicMaterial({ color: 0x7dd3fc }),
+    );
+    const hoop = new THREE.Mesh(this.track(new THREE.TorusGeometry(1.05, 0.12, 10, 26)), ringMat);
+    const star = new THREE.Mesh(this.track(new THREE.OctahedronGeometry(0.36, 0)), starMat);
+    group.add(hoop, star);
+
+    group.visible = false;
+    this.scene.add(group);
+    return { group, lane: 1, y: 3.25, z: 30, active: false, collected: false };
+  }
+
+  private updateTrackMonsters(
+    dt: number,
+    worldSpeed: number,
+    playerLane: LaneIndex,
+    runIntensity: number,
+    feverActive: boolean,
+  ): void {
+    const dz = worldSpeed * dt;
+    const now = performance.now() * 0.006;
+
+    this.monsterPool.forEachActive((m) => {
+      if (m.defeated) {
+        m.group.position.addScaledVector(m.flyVel, dt);
+        m.group.rotation.x += dt * 9;
+        m.group.rotation.z += dt * 11;
+        if (m.group.position.y > 36 || m.group.position.z < -80) {
+          this.monsterPool.release(m);
+        }
+        return;
+      }
+
+      m.z += dz;
+      const bounce = Math.abs(Math.sin(now + m.phase)) * 0.35;
+      m.group.position.set(LANE_X[m.lane], bounce, m.z);
+      m.targetRing.rotation.z += dt * 3.2;
+
+      // Combat check: Jump-Stomp OR Fast Sprint / Fever smashes the monster!
+      if (!m.bumped && m.lane === playerLane && Math.abs(m.z) < 1.15) {
+        const isJumpAttack = this.player.isJumping() || this.jumpBufferSec > 0;
+        const isSprintBlast = runIntensity >= 0.7 || feverActive;
+        if (isJumpAttack || isSprintBlast) {
+          m.defeated = true;
+          m.flyVel.set((Math.random() - 0.5) * 9, 18, -22);
+          const hitPos = m.group.position.clone().add(new THREE.Vector3(0, 1.0, 0));
+          this.juice.triggerMonsterSmash(hitPos);
+          this.callbacks.onMonsterDefeated(isJumpAttack ? 'jump' : 'sprint', hitPos);
+          if (isJumpAttack) {
+            // Fun Mario/Ring-Fit bounce off monster's head!
+            this.player.triggerJump(10.8);
+          }
+        } else {
+          m.bumped = true;
+          this.juice.addShake(0.35);
+          this.callbacks.onMonsterBumped(m.group.position.clone());
+        }
+      }
+
+      if (m.z > 12) {
+        this.monsterPool.release(m);
+      }
+    });
+  }
+
+  private updateSpringsAndSkyRings(
+    dt: number,
+    worldSpeed: number,
+    playerLane: LaneIndex,
+  ): void {
+    const dz = worldSpeed * dt;
+    const pY = 0.95 + this.player.getHeight();
+
+    this.springPool.forEachActive((s) => {
+      s.z += dz;
+      s.group.position.z = s.z;
+      s.group.rotation.y += dt * 2.5;
+
+      if (!s.triggered && s.lane === playerLane && Math.abs(s.z) < 1.1 && this.player.getHeight() < 1.1) {
+        s.triggered = true;
+        this.player.triggerJump(13.8); // Launches runner SUPER HIGH into the sky!
+        const pos = s.group.position.clone().add(new THREE.Vector3(0, 0.5, 0));
+        this.juice.triggerSpringBounce(pos);
+        this.callbacks.onSpringLaunched(pos);
+      }
+
+      if (s.z > 12) {
+        this.springPool.release(s);
+      }
+    });
+
+    this.skyRingPool.forEachActive((r) => {
+      r.z += dz;
+      r.group.position.z = r.z;
+      r.group.rotation.z += dt * 2.6;
+
+      if (
+        !r.collected &&
+        r.lane === playerLane &&
+        Math.abs(r.z) < 1.35 &&
+        Math.abs(pY - r.y) < 1.85
+      ) {
+        r.collected = true;
+        const pos = r.group.position.clone();
+        this.juice.spawnGateConfetti(pos);
+        this.callbacks.onSkyRingCollected(pos);
+        this.skyRingPool.release(r);
+        return;
+      }
+
+      if (r.z > 12) {
+        this.skyRingPool.release(r);
+      }
+    });
+  }
+
   public dispose(): void {
     this.hurdlePool.dispose();
     this.overheadPool.dispose();
+    this.monsterPool.dispose();
+    this.springPool.dispose();
+    this.skyRingPool.dispose();
     this.gatePool.dispose();
     this.player.dispose();
     this.juice.dispose();

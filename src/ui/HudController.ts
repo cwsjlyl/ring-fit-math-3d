@@ -74,7 +74,7 @@ const USED_ICONS = {
   Zap,
 };
 import type { LaneIndex, PostureState } from '../controllers/PoseController';
-import type { DifficultyTier, MathQuestion, QuestionMode } from '../logic/MathQuizManager';
+import type { DifficultyTier, MathQuestion, QuestionMode, RemediationPlan, RemediationStep } from '../logic/MathQuizManager';
 import type { ControlMode, GameConfig, GameState, PlayMode } from '../logic/GameState';
 
 export interface HudCallbacks {
@@ -83,6 +83,8 @@ export interface HudCallbacks {
   onSkipCalibration: () => void;
   onSafetyFallbackResume: () => void;
   onRelayNextStudent: () => void;
+  onRemediationAnswer: (isCorrect: boolean) => void;
+  onRemediationComplete: () => void;
   onPlayAgain: () => void;
   onBackToMenu: () => void;
   onToggleQuiet: () => void;
@@ -102,7 +104,8 @@ const POSTURE_LABELS: Record<PostureState, string> = {
 /**
  * Pure TypeScript + Lucide + Motion (Vanilla JS spring animations) HUD Controller.
  * Zero React/Tailwind; manages Preloader, Menu, 3s Calibration, In-Game Quiz Board,
- * 2.5s Visual Coin Array Teaching Popup, Safety Pause, Relay Handoff, and Dual-Badge Report.
+ * Interactive 2-Choice-Question + Text Explanation Remediation Popup, Safety Pause,
+ * Relay Handoff, and Dual-Badge Report.
  */
 export class HudController {
   private readonly callbacks: HudCallbacks;
@@ -110,6 +113,10 @@ export class HudController {
   private pixelBadgeImg: HTMLImageElement | null = null;
   private lastQuestionId = -1;
   private calloutTimeout: number | null = null;
+
+  // Interactive wrong-answer remediation state (1 -> 2 -> 3 explanation)
+  private currentRemediation: RemediationPlan | null = null;
+  private remediationStage: 0 | 1 | 2 | 3 = 0;
 
   // Screens
   private readonly preloaderScreen = this.byId('preloader-screen');
@@ -136,6 +143,7 @@ export class HudController {
   private readonly hudTimer = this.byId('hud-timer');
   private readonly hudScore = this.byId('hud-score');
   private readonly hudCoins = this.byId('hud-coins');
+  private readonly hudMonsters = this.byId('hud-monsters');
   private readonly hudStreakChip = this.byId('hud-streak-chip');
   private readonly hudStreakText = this.byId('hud-streak-text');
   private readonly hudRelayChip = this.byId('hud-relay-chip');
@@ -172,12 +180,19 @@ export class HudController {
   private readonly btnHudAutoJog = this.byId('btn-hud-autojog');
   private readonly btnHudMute = this.byId('btn-hud-mute');
 
-  // Teaching popup elements
+  // Teaching remediation elements (2 MC questions -> concise text explanation)
   private readonly teachingCard = this.byId('teaching-card');
-  private readonly teachingTimer = this.byId('teaching-timer');
+  private readonly remStep1Pill = this.byId('rem-step-1');
+  private readonly remStep2Pill = this.byId('rem-step-2');
+  private readonly remStep3Pill = this.byId('rem-step-3');
+  private readonly remQuizPanel = this.byId('rem-quiz-panel');
+  private readonly remExplainPanel = this.byId('rem-explain-panel');
+  private readonly remBadge = this.byId('rem-badge');
+  private readonly remPrompt = this.byId('rem-prompt');
+  private readonly remOptions = this.byId('rem-options');
+  private readonly remHint = this.byId('rem-hint');
   private readonly teachingEquation = this.byId('teaching-equation');
   private readonly teachingExplanation = this.byId('teaching-explanation');
-  private readonly coinArrayStage = this.byId('coin-array-stage');
 
   // Safety & Relay
   private readonly safetyReason = this.byId('safety-reason');
@@ -260,68 +275,100 @@ export class HudController {
   }
 
   /**
-   * Displays the 2.5-second Wrong Answer Visual Coin Block Array Teaching Popup
-   * with Motion spring physics and staggered row-by-row glowing gold blocks.
+   * Unhurried, clutter-free Wrong Answer Remediation Flow:
+   * Step 1 (scaffold MC question) -> Step 2 (retry original MC question)
+   * -> Step 3 (concise Cantonese text explanation + Continue button).
    */
-  public showTeachingPopup(question: MathQuestion): void {
-    this.teachingEquation.textContent = question.fullEquation;
-    this.teachingExplanation.textContent = question.explanation;
-    this.teachingTimer.textContent = '2.5s';
-
-    // Build visual array of glowing gold coins (rows × cols)
-    this.coinArrayStage.innerHTML = '';
-    const rows = question.a;
-    const cols = question.b;
-    const grid = document.createElement('div');
-    grid.className = 'coin-array-grid';
-    grid.style.setProperty('--cols', String(cols));
-
-    for (let r = 0; r < rows; r++) {
-      const rowEl = document.createElement('div');
-      rowEl.className = 'coin-array-row';
-
-      const rowTag = document.createElement('span');
-      rowTag.className = 'array-row-tag';
-      rowTag.textContent = `${r + 1}`;
-      rowEl.appendChild(rowTag);
-
-      const coinsWrap = document.createElement('div');
-      coinsWrap.className = 'array-row-coins';
-      for (let c = 0; c < cols; c++) {
-        const coin = document.createElement('span');
-        coin.className = 'array-coin-block';
-        if (question.mode === 'reverse' && r === 0) {
-          coin.classList.add('highlight-factor');
-        }
-        coin.textContent = '★';
-        coinsWrap.appendChild(coin);
-      }
-      rowEl.appendChild(coinsWrap);
-      grid.appendChild(rowEl);
-
-      // Motion row-by-row spring cascade
-      animate(
-        rowEl,
-        { opacity: [0, 1], x: [-14, 0], scale: [0.9, 1] },
-        { type: 'spring', stiffness: 360, damping: 24, delay: r * 0.06 },
-      );
-    }
-    this.coinArrayStage.appendChild(grid);
+  public showRemediationFlow(plan: RemediationPlan): void {
+    this.currentRemediation = plan;
+    this.remediationStage = 1;
+    this.remQuizPanel.classList.remove('hidden');
+    this.remExplainPanel.classList.add('hidden');
+    this.updateRemediationStepper(1);
+    this.renderRemediationStep(plan.step1);
 
     this.teachingOverlay.classList.add('active');
     animate(
       this.teachingCard,
-      { opacity: [0, 1], scale: [0.84, 1], y: [24, 0] },
-      { type: 'spring', stiffness: 360, damping: 24 },
+      { opacity: [0.85, 1], scale: [0.92, 1], y: [18, 0] },
+      { type: 'spring', stiffness: 400, damping: 26 },
     );
   }
 
-  public updateTeachingTimer(remainingSec: number): void {
-    this.teachingTimer.textContent = `${Math.max(0, remainingSec).toFixed(1)}s`;
+  public hideTeachingPopup(): void {
+    this.currentRemediation = null;
+    this.remediationStage = 0;
+    this.teachingOverlay.classList.remove('active');
   }
 
-  public hideTeachingPopup(): void {
-    this.teachingOverlay.classList.remove('active');
+  private updateRemediationStepper(stage: 1 | 2 | 3): void {
+    const pills = [this.remStep1Pill, this.remStep2Pill, this.remStep3Pill];
+    pills.forEach((pill, idx) => {
+      const num = idx + 1;
+      pill.classList.toggle('active', num === stage);
+      pill.classList.toggle('done', num < stage);
+    });
+  }
+
+  private renderRemediationStep(step: RemediationStep): void {
+    this.remBadge.textContent = step.badge;
+    this.remPrompt.textContent = step.prompt;
+    this.remHint.textContent = '按選項（或鍵盤 1 / 2 / 3）作答，唔使急！';
+    this.remHint.className = 'rem-hint';
+
+    this.remOptions.innerHTML = '';
+    step.options.forEach((opt, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rem-option-btn';
+      btn.dataset.correct = opt.isCorrect ? 'true' : 'false';
+      btn.innerHTML = `<span class="rem-key">${idx + 1}</span><span>${opt.label}</span>`;
+      btn.addEventListener('click', () => this.handleRemediationChoice(btn, opt.isCorrect));
+      this.remOptions.appendChild(btn);
+    });
+  }
+
+  private handleRemediationChoice(btn: HTMLButtonElement, isCorrect: boolean): void {
+    if (!this.currentRemediation || (this.remediationStage !== 1 && this.remediationStage !== 2)) {
+      return;
+    }
+
+    this.callbacks.onRemediationAnswer(isCorrect);
+
+    if (!isCorrect) {
+      btn.classList.add('wrong');
+      this.remHint.textContent = '差少少咋！再諗一諗，揀另一個答案試下！';
+      this.remHint.className = 'rem-hint hint-warn';
+      animate(btn, { x: [0, -8, 8, -5, 0] }, { duration: 0.32 });
+      return;
+    }
+
+    // Correct choice selected!
+    btn.classList.add('correct');
+    this.remOptions.querySelectorAll('button').forEach((b) => ((b as HTMLButtonElement).disabled = true));
+    this.remHint.textContent = '答啱啦！好叻！';
+    this.remHint.className = 'rem-hint hint-good';
+
+    const plan = this.currentRemediation;
+    const currentStage = this.remediationStage;
+
+    window.setTimeout(() => {
+      if (this.currentRemediation !== plan) return;
+      if (currentStage === 1) {
+        this.remediationStage = 2;
+        this.updateRemediationStepper(2);
+        this.renderRemediationStep(plan.step2);
+        animate(this.remQuizPanel, { opacity: [0.6, 1], x: [18, 0] }, { duration: 0.24 });
+      } else {
+        this.remediationStage = 3;
+        this.updateRemediationStepper(3);
+        this.remQuizPanel.classList.add('hidden');
+        this.remExplainPanel.classList.remove('hidden');
+        this.teachingEquation.textContent = plan.equation;
+        this.teachingExplanation.textContent = plan.textExplanation;
+        animate(this.remExplainPanel, { opacity: [0.6, 1], scale: [0.95, 1] }, { type: 'spring', stiffness: 380, damping: 26 });
+      }
+    }, 320);
   }
 
   public showRelayHandoff(studentIndex: number, accuracy: number): void {
@@ -377,6 +424,7 @@ export class HudController {
     this.byId('res-steps').textContent = String(state.exercise.steps);
     this.byId('res-jumps').textContent = String(state.exercise.jumps);
     this.byId('res-squats').textContent = String(state.exercise.squats);
+    this.byId('res-monsters').textContent = String(state.monstersDefeated);
     this.byId('res-coins').textContent = String(state.coins);
     this.byId('res-score').textContent = String(state.score);
     this.byId('res-distance').textContent = `${Math.round(state.exercise.distanceMeters)}m`;
@@ -421,6 +469,7 @@ export class HudController {
     this.hudTimer.textContent = String(Math.max(0, displayTime));
     this.hudScore.textContent = String(state.score);
     this.hudCoins.textContent = String(state.coins);
+    this.hudMonsters.textContent = String(state.monstersDefeated);
 
     // Streak + Pixel Badge + Fever visual state
     this.hudStreakChip.classList.toggle('fever', state.feverActive);
@@ -610,9 +659,29 @@ export class HudController {
     this.byId('btn-skip-calib').addEventListener('click', () => this.callbacks.onSkipCalibration());
     this.byId('btn-safety-resume').addEventListener('click', () => this.callbacks.onSafetyFallbackResume());
     this.byId('btn-relay-next').addEventListener('click', () => this.callbacks.onRelayNextStudent());
+    this.byId('btn-teaching-continue').addEventListener('click', () => {
+      this.hideTeachingPopup();
+      this.callbacks.onRemediationComplete();
+    });
     this.byId('btn-play-again').addEventListener('click', () => this.callbacks.onPlayAgain());
     this.byId('btn-back-menu').addEventListener('click', () => this.callbacks.onBackToMenu());
     this.byId('btn-hud-menu').addEventListener('click', () => this.callbacks.onBackToMenu());
+
+    // Keyboard accessibility for wrong-answer remediation (1/2/3 to pick option, Enter/Space to continue)
+    window.addEventListener('keydown', (e) => {
+      if (!this.teachingOverlay.classList.contains('active')) return;
+      if (this.remediationStage === 1 || this.remediationStage === 2) {
+        const idx = e.key === '1' ? 0 : e.key === '2' ? 1 : e.key === '3' ? 2 : -1;
+        if (idx >= 0) {
+          const btn = this.remOptions.querySelectorAll('button')[idx] as HTMLButtonElement | undefined;
+          if (btn && !btn.disabled) btn.click();
+        }
+      } else if (this.remediationStage === 3 && (e.key === 'Enter' || e.code === 'Space')) {
+        e.preventDefault();
+        this.hideTeachingPopup();
+        this.callbacks.onRemediationComplete();
+      }
+    });
 
     this.btnHudQuiet.addEventListener('click', () => {
       this.callbacks.onToggleQuiet();

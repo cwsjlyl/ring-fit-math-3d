@@ -163,6 +163,30 @@ export class JuiceManager {
     this.spawnBurst(worldPos, 16, [0xfb7185, 0xfbbf24, 0xfef08a], 6, 0.55, -8);
   }
 
+  public triggerMonsterSmash(worldPos: THREE.Vector3): void {
+    this.hitStopTimer = 0.08;
+    this.fovBoost = 11;
+    this.sprintSurgeTimer = Math.max(this.sprintSurgeTimer, 0.9);
+    this.addShake(0.5);
+    this.flashAlpha = 0.28;
+    this.flashColor = '#fde68a';
+    this.burstLight.position.copy(worldPos);
+    this.burstLight.color.setHex(0xff6b35);
+    this.burstLightIntensity = 13;
+    this.spawnBurst(worldPos, 32, [0xff6b35, 0xfacc15, 0xc084fc, 0x38bdf8, 0xffffff], 11, 0.85, -8.5);
+    this.spawnPixelBadge(2, 'KO 怪獸 +150!');
+  }
+
+  public triggerSpringBounce(worldPos: THREE.Vector3): void {
+    this.fovBoost = 12;
+    this.addShake(0.28);
+    this.burstLight.position.copy(worldPos);
+    this.burstLight.color.setHex(0x38bdf8);
+    this.burstLightIntensity = 10;
+    this.spawnBurst(worldPos, 24, [0x38bdf8, 0xfde047, 0x34d399, 0xffffff], 9.5, 0.72, -6);
+    this.spawnPixelBadge(0, '超高跳躍!');
+  }
+
   public triggerBossVictory(worldPos: THREE.Vector3): void {
     this.hitStopTimer = 0.18;
     this.fovBoost = 18;

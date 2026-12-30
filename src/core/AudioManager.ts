@@ -1,8 +1,10 @@
 export type SfxName =
   | 'jump'
+  | 'spring'
   | 'squat'
   | 'lane'
   | 'coin'
+  | 'monster_smash'
   | 'correct'
   | 'wrong'
   | 'fever'
@@ -104,6 +106,15 @@ export class AudioManager {
       case 'jump':
         this.synthSweep(now, 260, 680, 0.16, 'triangle', 0.35);
         this.synthTone(now + 0.06, 780, 0.08, 'sine', 0.16);
+        break;
+      case 'spring':
+        this.synthSweep(now, 210, 980, 0.28, 'triangle', 0.42);
+        this.synthSweep(now + 0.08, 420, 1260, 0.24, 'sine', 0.26);
+        break;
+      case 'monster_smash':
+        this.synthSweep(now, 220, 62, 0.18, 'sawtooth', 0.34);
+        this.synthTone(now + 0.04, 659.25, 0.16, 'triangle', 0.34);
+        this.synthTone(now + 0.1, 987.77, 0.22, 'triangle', 0.3);
         break;
       case 'squat':
         this.synthSweep(now, 320, 145, 0.14, 'sine', 0.28);

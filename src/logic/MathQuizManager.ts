@@ -1,6 +1,19 @@
 export type DifficultyTier = 'basic' | 'intermediate' | 'advanced' | 'all';
 export type QuestionMode = 'standard' | 'reverse';
 
+export interface RemediationStep {
+  badge: string;
+  prompt: string;
+  options: Array<{ label: string; isCorrect: boolean }>;
+}
+
+export interface RemediationPlan {
+  step1: RemediationStep;
+  step2: RemediationStep;
+  equation: string;
+  textExplanation: string;
+}
+
 export interface MathQuestion {
   id: number;
   a: number;
@@ -165,6 +178,77 @@ export class MathQuizManager {
 
   public getMistakePoolSize(): number {
     return this.mistakePool.length;
+  }
+
+  /**
+   * Builds a calm, clutter-free 2-step multiple-choice remediation flow
+   * followed by a concise text explanation so students genuinely master missed facts.
+   */
+  public buildRemediationPlan(question: MathQuestion): RemediationPlan {
+    const { a, b, product, mode } = question;
+    const shuffle = <T>(arr: T[]): T[] => {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    };
+
+    // Step 1: Conceptual / scaffold multiple-choice question
+    let step1: RemediationStep;
+    if (b > 1) {
+      const prevProd = a * (b - 1);
+      const wrong1 = b !== a ? b : a + 2;
+      const wrong2 = a !== 1 && wrong1 !== 1 ? 1 : a + 1;
+      step1 = {
+        badge: '第 1 / 2 題・拆步小提示',
+        prompt: `已知 ${a} × ${b - 1} = ${prevProd}，咁 ${a} × ${b} 要再加幾多？`,
+        options: shuffle([
+          { label: `再加 ${a}`, isCorrect: true },
+          { label: `再加 ${wrong1}`, isCorrect: false },
+          { label: `再加 ${wrong2}`, isCorrect: false },
+        ]),
+      };
+    } else {
+      const w1 = a + 1;
+      const w2 = a === 2 ? 4 : 2;
+      step1 = {
+        badge: '第 1 / 2 題・概念小提示',
+        prompt: `${a} × 1 代表有 1 組 ${a}，一共係幾多？`,
+        options: shuffle([
+          { label: `${a}`, isCorrect: true },
+          { label: `${w1}`, isCorrect: false },
+          { label: `${w2}`, isCorrect: false },
+        ]),
+      };
+    }
+
+    // Step 2: Retry the original multiplication question
+    const step2: RemediationStep = {
+      badge: '第 2 / 2 題・再挑戰一次！',
+      prompt: question.prompt,
+      options: shuffle(
+        question.choices.map((val) => ({
+          label: String(val),
+          isCorrect: val === question.correctValue,
+        })),
+      ),
+    };
+
+    const textExplanation =
+      mode === 'standard'
+        ? b > 1
+          ? `因為 ${a} × ${b - 1} = ${a * (b - 1)}，再加多 1 個 ${a}（${a * (b - 1)} + ${a} = ${product}），所以 ${a} × ${b} = ${product}！`
+          : `任何數乘以 1 都等於自己，所以 ${a} × 1 = ${product}！`
+        : `因為 ${a} × ${b} = ${product}（即 ${b} 個 ${a} 相加），所以空格答案係 ${b}！`;
+
+    return {
+      step1,
+      step2,
+      equation: `${a} × ${b} = ${product}`,
+      textExplanation,
+    };
   }
 
   private addMistake(a: number, b: number): void {

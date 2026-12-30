@@ -540,10 +540,10 @@ export class PlayerAvatar {
     buildLeg(1, this.rightHip, this.rightKnee);
   }
 
-  public triggerJump(): void {
-    if (!this.inAir) {
+  public triggerJump(boostVelocity = 9.5): void {
+    if (!this.inAir || boostVelocity > this.jumpVelocity + 1.5) {
       this.inAir = true;
-      this.jumpVelocity = 9.5;
+      this.jumpVelocity = boostVelocity;
       this.jumpSpin = 0;
     }
   }

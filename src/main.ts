@@ -20,6 +20,7 @@ export interface RingFitDebugBridge {
     phase: string;
     score: number;
     coins: number;
+    monstersDefeated: number;
     streak: number;
     feverActive: boolean;
     lane: LaneIndex;
@@ -35,6 +36,8 @@ export interface RingFitDebugBridge {
   triggerJump: () => void;
   triggerSquat: () => void;
   pumpRun: () => void;
+  spawnMonsterNow: (lane?: LaneIndex) => void;
+  spawnSpringHighJumpNow: (lane?: LaneIndex) => void;
   spawnQuizNow: (isBossUltimate?: boolean) => MathQuestion;
   resolveCurrentGate: (answerCorrect: boolean) => void;
   triggerBossNow: () => void;
@@ -99,6 +102,15 @@ class RingFitMathApp {
         this.hud.showGameplay(false);
       },
       onRelayNextStudent: () => this.beginNextRelayTurn(),
+      onRemediationAnswer: (isCorrect) => {
+        this.audio.play(isCorrect ? 'coin' : 'wrong');
+      },
+      onRemediationComplete: () => {
+        this.audio.play('go');
+        this.state.phase = 'playing';
+        this.hud.showCallout('記實口訣啦，繼續衝刺！', 'good');
+        this.checkRelayOrFinishAfterQuestion();
+      },
       onPlayAgain: () => void this.startGame(this.state.config.controlMode),
       onBackToMenu: () => this.returnToMenu(),
       onToggleQuiet: () => {
@@ -162,6 +174,28 @@ class RingFitMathApp {
           kind === 'hurdle' ? '哎呀！下次記得跳起避開黃色木欄！' : '哎呀！下次記得踎低穿過藍色橫木！',
           'warn',
         );
+      },
+      onMonsterDefeated: (method) => {
+        this.state.recordMonsterDefeat();
+        this.audio.play('monster_smash');
+        this.hud.showCallout(
+          method === 'jump' ? '💥 跳高踩爆小怪獸！+150 分！' : '🔥 衝刺撞飛小怪獸！+150 分！',
+          'fever',
+        );
+      },
+      onMonsterBumped: () => {
+        this.audio.play('bump');
+        this.hud.showCallout('👾 跳高踩爆佢，或者快跑衝刺撞飛小怪獸！', 'warn');
+      },
+      onSpringLaunched: () => {
+        this.state.exercise.superJumps += 1;
+        this.audio.play('spring');
+        this.hud.showCallout('🚀 彈簧超高跳躍！去捉空中星星環！', 'good');
+      },
+      onSkyRingCollected: () => {
+        this.state.recordSkyRingBonus();
+        this.audio.play('correct', 2);
+        this.hud.showCallout('⭐ 高空飛躍成功！+120 分 +5 金幣！', 'fever');
       },
       onPreQuizClearNotice: () => {
         this.hud.showCallout('答題衝刺帶就到！前方障礙已清空，準備心算！', 'info');
@@ -292,14 +326,14 @@ class RingFitMathApp {
       }
       this.checkRelayOrFinishAfterQuestion();
     } else {
-      // Pedagogical "Stop & Learn" 2.5s visual coin array teaching pause (no lives lost, no Game Over!)
+      // Unhurried interactive 2-MC-question + concise text explanation remediation (no Game Over!)
       this.state.recordWrongAnswer();
       this.scene3d.juice.triggerWrongGate(hitPos);
       this.scene3d.player.triggerStumble();
       this.audio.play('wrong');
-      this.state.teachingTimerSec = 2.5;
       this.state.phase = 'wrong_teaching';
-      this.hud.showTeachingPopup(question);
+      const plan = this.quiz.buildRemediationPlan(question);
+      this.hud.showRemediationFlow(plan);
     }
   }
 
@@ -378,8 +412,7 @@ class RingFitMathApp {
       }
 
       case 'wrong_teaching': {
-        this.state.teachingTimerSec = Math.max(0, this.state.teachingTimerSec - dt);
-        this.hud.updateTeachingTimer(this.state.teachingTimerSec);
+        // Calmly paused while student answers the 2 guided questions and reads the explanation
         this.scene3d.updateGameplay(
           dt,
           this.lastInput.lane,
@@ -390,11 +423,6 @@ class RingFitMathApp {
           this.state.bossCharge,
           false,
         );
-        if (this.state.teachingTimerSec <= 0) {
-          this.hud.hideTeachingPopup();
-          this.state.phase = 'playing';
-          this.checkRelayOrFinishAfterQuestion();
-        }
         break;
       }
 
@@ -521,6 +549,7 @@ class RingFitMathApp {
         phase: this.state.phase,
         score: this.state.score,
         coins: this.state.coins,
+        monstersDefeated: this.state.monstersDefeated,
         streak: this.state.streak,
         feverActive: this.state.feverActive,
         lane: this.lastInput.lane,
@@ -538,6 +567,8 @@ class RingFitMathApp {
       triggerJump: () => this.fallback.triggerJump(),
       triggerSquat: () => this.fallback.triggerSquat(),
       pumpRun: () => this.fallback.pumpRun(),
+      spawnMonsterNow: (lane = 1) => this.scene3d.spawnMonsterNow(lane, -16),
+      spawnSpringHighJumpNow: (lane = 1) => this.scene3d.spawnSpringHighJumpNow(lane, -14),
       spawnQuizNow: (isBossUltimate = false) => {
         const q = this.scene3d.spawnQuizGateNow(isBossUltimate, -22);
         this.hud.updateHudFrame(
