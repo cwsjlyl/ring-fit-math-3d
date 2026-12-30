@@ -2,12 +2,14 @@ import {
   Activity,
   ArrowDown,
   ArrowDownCircle,
+  ArrowLeft,
   ArrowUp,
   ArrowUpCircle,
   BookOpen,
   Brain,
   Calculator,
   Camera,
+  Check,
   ChevronLeft,
   ChevronRight,
   Coins,
@@ -24,6 +26,7 @@ import {
   Minimize2,
   MoveHorizontal,
   Play,
+  RefreshCw,
   RotateCcw,
   Route,
   ShieldCheck,
@@ -45,12 +48,14 @@ const USED_ICONS = {
   Activity,
   ArrowDown,
   ArrowDownCircle,
+  ArrowLeft,
   ArrowUp,
   ArrowUpCircle,
   BookOpen,
   Brain,
   Calculator,
   Camera,
+  Check,
   ChevronLeft,
   ChevronRight,
   Coins,
@@ -67,6 +72,7 @@ const USED_ICONS = {
   Minimize2,
   MoveHorizontal,
   Play,
+  RefreshCw,
   RotateCcw,
   Route,
   ShieldCheck,
@@ -81,7 +87,7 @@ const USED_ICONS = {
   X,
   Zap,
 };
-import type { LaneIndex, PostureState } from '../controllers/PoseController';
+import type { CalibrationReadout, LaneIndex, PostureState } from '../controllers/PoseController';
 import type { DifficultyTier, MathQuestion, QuestionMode, RemediationPlan, RemediationStep } from '../logic/MathQuizManager';
 import type { ControlMode, GameConfig, GameState, PlayMode } from '../logic/GameState';
 import {
@@ -102,6 +108,8 @@ export interface ResultProgressionSummary {
 export interface HudCallbacks {
   onConfigChange: (config: GameConfig) => void;
   onStartGame: (controlMode: ControlMode) => void;
+  onConfirmCalibration: () => void;
+  onRecalibrate: () => void;
   onSkipCalibration: () => void;
   onSafetyFallbackResume: () => void;
   onRelayNextStudent: () => void;
@@ -174,10 +182,27 @@ export class HudController {
   private readonly preloaderPercent = this.byId('preloader-percent');
   private readonly preloaderBarWrap = this.byId('preloader-bar-wrap');
 
-  // Calibration elements
-  private readonly calibCountdown = this.byId('calib-countdown');
-  private readonly calibStatusText = this.byId('calib-status-text');
+  // Calibration & 3s Start Countdown elements
+  private readonly calibCard = this.byId('calibration-card');
+  private readonly calibSetupPanel = this.byId('calib-setup-panel');
+  private readonly calibCountdownPanel = this.byId('calib-countdown-panel');
+  private readonly calibBadge = this.byId('calib-badge');
+  private readonly calibModeSummary = this.byId('calib-mode-summary');
   private readonly calibTitle = this.byId('calib-title');
+  private readonly calibCheckPos = this.byId('calib-check-pos');
+  private readonly calibPosPill = this.byId('calib-pos-pill');
+  private readonly calibPosText = this.byId('calib-pos-text');
+  private readonly calibCheckHeight = this.byId('calib-check-height');
+  private readonly calibHeightPill = this.byId('calib-height-pill');
+  private readonly calibHeightText = this.byId('calib-height-text');
+  private readonly calibHeightFill = this.byId('calib-height-fill');
+  private readonly calibThreshText = this.byId('calib-thresh-text');
+  private readonly calibStatusText = this.byId('calib-status-text');
+  private readonly btnConfirmCalib = this.byId('btn-confirm-calib') as HTMLButtonElement;
+  private readonly btnRecalib = this.byId('btn-recalib');
+  private readonly btnSkipCalib = this.byId('btn-skip-calib');
+  private readonly calibCountdownTitle = this.byId('calib-countdown-title');
+  private readonly calibCountdown = this.byId('calib-countdown');
 
   // HUD elements
   private readonly hudTimer = this.byId('hud-timer');
@@ -284,24 +309,79 @@ export class HudController {
     }
   }
 
-  public showCalibration(studentLabel?: string): void {
+  public showCalibrationSetup(options: {
+    modeSummary: string;
+    cameraActive: boolean;
+    studentLabel?: string;
+    fallbackNotice?: string;
+  }): void {
+    this.hideAllOverlays();
+    this.gameHud.classList.remove('visible');
+    this.gameHud.setAttribute('aria-hidden', 'true');
+    this.calibScreen.classList.add('active');
+    this.calibSetupPanel.classList.remove('hidden');
+    this.calibCountdownPanel.classList.add('hidden');
+
+    this.calibModeSummary.textContent = options.modeSummary;
+    this.calibBadge.textContent = options.cameraActive
+      ? '準備階段・鏡頭位置辨認與自動身高校準'
+      : options.fallbackNotice ?? '準備階段・模擬體感校準（鍵盤／觸控）';
+    this.calibTitle.textContent = options.studentLabel
+      ? `${options.studentLabel} 請企定定面向鏡頭，確認後開始 3 秒倒數！`
+      : options.cameraActive
+        ? '請企定定面向鏡頭，確認校準後起跑！'
+        : '確認關卡與體感基準設定，按確認開始 3 秒倒數！';
+
+    this.btnRecalib.classList.toggle('hidden', !options.cameraActive);
+    this.btnSkipCalib.classList.toggle('hidden', !options.cameraActive);
+    this.btnConfirmCalib.disabled = options.cameraActive;
+
+    animate(
+      this.calibCard,
+      { opacity: [0.85, 1], scale: [0.95, 1], y: [14, 0] },
+      { type: 'spring', stiffness: 380, damping: 26 },
+    );
+  }
+
+  public updateCalibrationSetup(readout: CalibrationReadout): void {
+    this.calibCheckPos.classList.toggle('ok', readout.positionOk);
+    this.calibCheckPos.classList.toggle('warn', readout.cameraActive && readout.hasBody && !readout.positionOk);
+    this.calibPosPill.className = `calib-pill${readout.positionOk ? ' ok' : readout.hasBody ? ' warn' : ''}`;
+    this.calibPosPill.textContent = readout.positionOk ? '✓ 位置正確' : readout.hasBody ? '請調整位置' : '偵測中';
+    this.calibPosText.textContent = readout.positionMessage;
+
+    const heightDone = readout.progressPct >= 100;
+    this.calibCheckHeight.classList.toggle('ok', heightDone);
+    this.calibHeightPill.className = `calib-pill${heightDone ? ' ok' : ''}`;
+    this.calibHeightPill.textContent = heightDone ? '✓ 已鎖定' : `${readout.progressPct}%`;
+    this.calibHeightText.textContent = readout.heightMessage;
+    this.calibHeightFill.style.width = `${readout.progressPct}%`;
+
+    this.calibThreshText.textContent = readout.thresholdMessage;
+    this.calibStatusText.textContent = readout.statusText;
+    this.btnConfirmCalib.disabled = !readout.readyToConfirm;
+  }
+
+  public showStartCountdown(initialSec = 3, studentLabel?: string): void {
     this.hideAllOverlays();
     this.gameHud.classList.add('visible');
     this.gameHud.setAttribute('aria-hidden', 'false');
     this.calibScreen.classList.add('active');
-    this.calibTitle.textContent = studentLabel
-      ? `${studentLabel} 請企定定面向鏡頭！`
-      : '請企定定面向鏡頭！';
-    this.calibCountdown.textContent = '3';
+    this.calibSetupPanel.classList.add('hidden');
+    this.calibCountdownPanel.classList.remove('hidden');
+    this.calibCountdownTitle.textContent = studentLabel
+      ? `${studentLabel} 預備好跑姿，即刻出發！`
+      : '預備好跑姿，即刻出發！';
+    this.calibCountdown.textContent = String(initialSec);
+    animate(this.calibCountdown, { scale: [1.45, 1] }, { type: 'spring', stiffness: 420, damping: 20 });
   }
 
-  public updateCalibration(remainingSec: number, statusText: string): void {
+  public updateStartCountdown(remainingSec: number): void {
     const displayNum = Math.max(1, Math.ceil(remainingSec));
     if (this.calibCountdown.textContent !== String(displayNum)) {
       this.calibCountdown.textContent = String(displayNum);
-      animate(this.calibCountdown, { scale: [1.35, 1] }, { type: 'spring', stiffness: 420, damping: 20 });
+      animate(this.calibCountdown, { scale: [1.45, 1] }, { type: 'spring', stiffness: 420, damping: 20 });
     }
-    this.calibStatusText.textContent = statusText;
   }
 
   public showGameplay(cameraActive: boolean): void {
@@ -935,7 +1015,14 @@ export class HudController {
   }
 
   private bindHudInteractions(): void {
-    this.byId('btn-skip-calib').addEventListener('click', () => this.callbacks.onSkipCalibration());
+    this.btnConfirmCalib.addEventListener('click', () => {
+      if (!this.btnConfirmCalib.disabled) {
+        this.callbacks.onConfirmCalibration();
+      }
+    });
+    this.btnRecalib.addEventListener('click', () => this.callbacks.onRecalibrate());
+    this.btnSkipCalib.addEventListener('click', () => this.callbacks.onSkipCalibration());
+    this.byId('btn-calib-back').addEventListener('click', () => this.callbacks.onBackToMenu());
     this.byId('btn-safety-resume').addEventListener('click', () => this.callbacks.onSafetyFallbackResume());
     this.byId('btn-relay-next').addEventListener('click', () => this.callbacks.onRelayNextStudent());
     this.byId('btn-teaching-continue').addEventListener('click', () => {
@@ -947,8 +1034,18 @@ export class HudController {
     this.byId('btn-hud-menu').addEventListener('click', () => this.callbacks.onBackToMenu());
     this.btnRingBlast.addEventListener('click', () => this.callbacks.onFireRingBlast());
 
-    // Keyboard accessibility for wrong-answer remediation (1/2/3 to pick option, Enter/Space to continue)
+    // Keyboard accessibility for Calibration Confirm (Enter) & Wrong-Answer Remediation (1/2/3, Enter/Space)
     window.addEventListener('keydown', (e) => {
+      if (
+        this.calibScreen.classList.contains('active') &&
+        !this.calibSetupPanel.classList.contains('hidden') &&
+        e.key === 'Enter' &&
+        !this.btnConfirmCalib.disabled
+      ) {
+        e.preventDefault();
+        this.callbacks.onConfirmCalibration();
+        return;
+      }
       if (!this.teachingOverlay.classList.contains('active')) return;
       if (this.remediationStage === 1 || this.remediationStage === 2) {
         const idx = e.key === '1' ? 0 : e.key === '2' ? 1 : e.key === '3' ? 2 : -1;

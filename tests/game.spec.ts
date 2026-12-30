@@ -118,6 +118,32 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await page.locator('#tier-selector button[data-tier="intermediate"]').click();
     await page.locator('#toggle-quiet-mode').check();
     await page.locator('#btn-start-fallback').click();
+
+    // Stage 1: Must land on Position Recognition, Auto-Calibration & Dual-Threshold Confirmation screen first!
+    await expect(page.locator('#calibration-screen')).toHaveClass(/active/);
+    await expect(page.locator('#calib-setup-panel')).toBeVisible();
+    await expect(page.locator('#calib-preview-canvas')).toBeVisible();
+    await expect(page.locator('#calib-check-pos')).toHaveClass(/ok/);
+    await expect(page.locator('#calib-check-height')).toHaveClass(/ok/);
+    await expect(page.locator('#calib-check-thresh')).toHaveClass(/ok/);
+    await expect(page.locator('#calib-countdown-panel')).toBeHidden();
+    const calibPhase = await page.evaluate(() => window.__RING_FIT_DEBUG__?.getState().phase);
+    expect(calibPhase).toBe('calibrating');
+    await page.waitForTimeout(220);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/01d-desktop-calibration-setup.png` });
+
+    // Stage 2: Click Confirm -> Starts 3-Second Countdown (3 -> 2 -> 1) before Gameplay!
+    await page.locator('#btn-confirm-calib').click();
+    await expect(page.locator('#calib-countdown-panel')).toBeVisible();
+    await expect(page.locator('#calib-setup-panel')).toBeHidden();
+    const countdownPhase = await page.evaluate(() => window.__RING_FIT_DEBUG__?.getState().phase);
+    expect(countdownPhase).toBe('countdown');
+    await page.waitForTimeout(180);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/01e-desktop-start-countdown.png` });
+
+    // Complete 3-second countdown and enter active gameplay
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.skipCountdownNow());
+    await expect(page.locator('#calibration-screen')).not.toHaveClass(/active/);
     await expect(page.locator('#game-hud')).toHaveClass(/visible/);
     await expect(page.locator('.route-progress-row')).toBeVisible();
     await expect(page.locator('#btn-ring-blast')).toBeVisible();
@@ -219,12 +245,16 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     expect(consoleErrors).toEqual([]);
   });
 
-  test('iPad Landscape (1024x768): Menu, HUD Quiz & Touch Controls Non-Overlapping', async ({ page }) => {
+  test('iPad Landscape (1024x768): Menu, Calibration, HUD Quiz & Touch Controls Non-Overlapping', async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 768 });
     await waitForMenuReady(page);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/06-ipad-landscape-menu.png` });
 
     await page.locator('#btn-start-fallback').click();
+    await expect(page.locator('#calib-setup-panel')).toBeVisible();
+    await page.locator('#btn-confirm-calib').click();
+    await expect(page.locator('#calib-countdown-panel')).toBeVisible();
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.skipCountdownNow());
     await expect(page.locator('#game-hud')).toHaveClass(/visible/);
     await page.evaluate(() => window.__RING_FIT_DEBUG__?.spawnQuizNow(false));
     await expect(page.locator('#quiz-banner')).toBeVisible();
@@ -244,6 +274,9 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await page.setViewportSize({ width: 768, height: 1024 });
     await waitForMenuReady(page);
     await page.locator('#btn-start-fallback').click();
+    await expect(page.locator('#calib-setup-panel')).toBeVisible();
+    await page.locator('#btn-confirm-calib').click();
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.skipCountdownNow());
     await page.evaluate(() => window.__RING_FIT_DEBUG__?.spawnQuizNow(false));
     await expect(page.locator('#quiz-banner')).toBeVisible();
     await page.waitForTimeout(350);
@@ -263,12 +296,18 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await page.screenshot({ path: `${SCREENSHOT_DIR}/09-ipad-portrait-teaching.png` });
   });
 
-  test('Mobile Portrait (390x844): Menu, HUD Quiz Board & End Result Responsive Fit', async ({ page }) => {
+  test('Mobile Portrait (390x844): Menu, Calibration, HUD Quiz Board & End Result Responsive Fit', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await waitForMenuReady(page);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/10-mobile-menu.png` });
 
     await page.locator('#btn-start-fallback').click();
+    await expect(page.locator('#calib-setup-panel')).toBeVisible();
+    await page.waitForTimeout(240);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/10b-mobile-calibration-setup.png` });
+    await page.locator('#btn-confirm-calib').click();
+    await expect(page.locator('#calib-countdown-panel')).toBeVisible();
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.skipCountdownNow());
     await expect(page.locator('#game-hud')).toHaveClass(/visible/);
     await page.evaluate(() => window.__RING_FIT_DEBUG__?.spawnQuizNow(false));
     await expect(page.locator('#quiz-banner')).toBeVisible();

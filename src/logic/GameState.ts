@@ -7,6 +7,7 @@ export type GamePhase =
   | 'loading'
   | 'menu'
   | 'calibrating'
+  | 'countdown'
   | 'playing'
   | 'paused_safety'
   | 'wrong_teaching'

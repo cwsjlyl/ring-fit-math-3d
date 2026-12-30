@@ -239,28 +239,96 @@
         </div>
       </section>
 
-      <!-- 3. 3-Second Auto-Calibration Overlay -->
-      <section id="calibration-screen" class="overlay-screen" aria-live="assertive">
-        <div class="calibration-card">
-          <span class="pill-tag pill-sky" id="calib-badge">3 秒身高基準自動校準</span>
-          <h2 class="calib-title" id="calib-title">請企定定面向鏡頭！</h2>
-          <p class="calib-desc" id="calib-desc">
-            系統正在量度你的肩高、髖高與軀幹比例，確保高矮同學都精準感應跳起同踎低。
-          </p>
-          <div class="calib-ring-wrap">
-            <div class="calib-ring">
-              <svg class="calib-silhouette" viewBox="0 0 80 110" aria-hidden="true">
-                <circle cx="40" cy="20" r="11" />
-                <path d="M22 42 C22 35, 58 35, 58 42 L55 70 L50 102 L43 102 L40 74 L37 102 L30 102 L25 70 Z" />
-              </svg>
-              <span id="calib-countdown">3</span>
+      <!-- 3. Pre-Game Position Check, Auto-Calibration Confirmation & 3-Second Start Countdown -->
+      <section id="calibration-screen" class="overlay-screen overlay-scrim" aria-live="assertive">
+        <div class="calibration-card" id="calibration-card">
+          <!-- Stage A: Position Recognition, Standing Height Auto-Calibration & Dual-Threshold Confirmation -->
+          <div id="calib-setup-panel" class="calib-stage">
+            <div class="calib-head-pills">
+              <span class="pill-tag pill-sky" id="calib-badge">準備階段・位置辨認與自動身高校準</span>
+              <span class="pill-tag pill-sun" id="calib-mode-summary">基礎 (2,5,10) · 單人 90 秒 · ☀️ 陽光峽谷</span>
+            </div>
+            <h2 class="calib-title" id="calib-title">請企定定面向鏡頭，確認校準後起跑！</h2>
+
+            <div class="calib-setup-grid">
+              <div class="calib-preview-box">
+                <canvas
+                  id="calib-preview-canvas"
+                  width="360"
+                  height="240"
+                  aria-label="即時玩家位置與跳蹲雙重閾值線預覽"
+                ></canvas>
+                <div class="calib-preview-caption">
+                  <span>🟢 安全綠圈</span>
+                  <span>🔵 跳起線</span>
+                  <span>🟡 深蹲線</span>
+                  <span>左｜中｜右三道</span>
+                </div>
+              </div>
+
+              <div class="calib-checks">
+                <div class="calib-check-item" id="calib-check-pos">
+                  <div class="calib-check-head">
+                    <strong>🎯 1. 玩家位置辨認與安全距離</strong>
+                    <span class="calib-pill" id="calib-pos-pill">偵測中</span>
+                  </div>
+                  <p id="calib-pos-text">請企喺鏡頭前安全綠圈正中央…</p>
+                </div>
+
+                <div class="calib-check-item" id="calib-check-height">
+                  <div class="calib-check-head">
+                    <strong>📏 2. 企定定自動身高校準</strong>
+                    <span class="calib-pill" id="calib-height-pill">0%</span>
+                  </div>
+                  <p id="calib-height-text">正在量度你的肩高、髖高與軀幹基準…</p>
+                  <div class="calib-mini-track">
+                    <div class="calib-mini-fill" id="calib-height-fill" style="width: 0%"></div>
+                  </div>
+                </div>
+
+                <div class="calib-check-item ok" id="calib-check-thresh">
+                  <div class="calib-check-head">
+                    <strong>⚡ 3. 相對軀幹比例・雙重閾值</strong>
+                    <span class="calib-pill ok" id="calib-thresh-pill">已就緒</span>
+                  </div>
+                  <p id="calib-thresh-text">跳起 +24%/+10% · 深蹲 +27%/+13% · 落地 250ms 防誤判</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="calib-metrics" id="calib-status-text">正在辨認玩家位置與全身關節…</div>
+
+            <div class="calib-actions">
+              <button type="button" id="btn-confirm-calib" class="btn-primary btn-lg">
+                <i data-lucide="check"></i>
+                <span>確認校準・開始 3 秒倒數</span>
+              </button>
+              <button type="button" id="btn-recalib" class="btn-ghost">
+                <i data-lucide="refresh-cw"></i> 重新校準
+              </button>
+              <button type="button" id="btn-skip-calib" class="btn-ghost">
+                <i data-lucide="keyboard"></i> 改用鍵盤／觸控
+              </button>
+              <button type="button" id="btn-calib-back" class="btn-ghost">
+                <i data-lucide="arrow-left"></i> 返回選單
+              </button>
             </div>
           </div>
-          <div class="calib-metrics" id="calib-status-text">正在偵測全身關節…</div>
-          <div class="calib-actions">
-            <button type="button" id="btn-skip-calib" class="btn-ghost">
-              <i data-lucide="fast-forward"></i> 略過改用鍵盤／觸控
-            </button>
+
+          <!-- Stage B: 3-Second Start Countdown (After Clicking Confirm) -->
+          <div id="calib-countdown-panel" class="calib-stage hidden">
+            <span class="pill-tag pill-emerald">✅ 校準已鎖定・準備開跑！</span>
+            <h2 class="calib-title" id="calib-countdown-title">預備好跑姿，即刻出發！</h2>
+            <div class="calib-ring-wrap">
+              <div class="calib-ring">
+                <svg class="calib-silhouette" viewBox="0 0 80 110" aria-hidden="true">
+                  <circle cx="40" cy="20" r="11" />
+                  <path d="M22 42 C22 35, 58 35, 58 42 L55 70 L50 102 L43 102 L40 74 L37 102 L30 102 L25 70 Z" />
+                </svg>
+                <span id="calib-countdown">3</span>
+              </div>
+            </div>
+            <p class="calib-desc">原地擺手提腿預備，倒數完立即衝刺！</p>
           </div>
         </div>
       </section>

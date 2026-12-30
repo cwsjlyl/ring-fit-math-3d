@@ -6,7 +6,7 @@ import { FallbackController } from './controllers/FallbackController';
 import { PoseController, type LaneIndex, type MotionInputSnapshot } from './controllers/PoseController';
 import { GameState, type ControlMode } from './logic/GameState';
 import { MathQuizManager, type MathQuestion } from './logic/MathQuizManager';
-import { ProgressionManager, type GhostSample, type WorldThemeId } from './logic/ProgressionManager';
+import { ProgressionManager, WORLDS, type GhostSample, type WorldThemeId } from './logic/ProgressionManager';
 import { RingFitScene } from './scenes/RingFitScene';
 import { HudController } from './ui/HudController';
 
@@ -40,6 +40,8 @@ export interface RingFitDebugBridge {
     exercise: GameState['exercise'];
   };
   startFallbackGame: () => void;
+  confirmCalibrationNow: () => void;
+  skipCountdownNow: () => void;
   setLane: (lane: LaneIndex) => void;
   triggerJump: () => void;
   triggerSquat: () => void;
@@ -72,7 +74,10 @@ class RingFitMathApp {
 
   private rafId = 0;
   private lastTimestamp = performance.now();
-  private lastCalibSecond = 3;
+  private countdownRemainingSec = 3.0;
+  private lastCountdownSecond = 3;
+  private calibReadyNotified = false;
+  private pendingStudentLabel: string | undefined;
   private lastLane: LaneIndex = 1;
   private lastInput: MotionInputSnapshot = {
     lane: 1,
@@ -92,10 +97,12 @@ class RingFitMathApp {
   public async boot(): Promise<void> {
     const videoEl = document.getElementById('webcam-video') as HTMLVideoElement;
     const arCanvas = document.getElementById('ar-skeleton-canvas') as HTMLCanvasElement;
+    const calibCanvas = document.getElementById('calib-preview-canvas') as HTMLCanvasElement | null;
     const canvasContainer = document.getElementById('canvas-container') as HTMLElement;
     const lightingCanvas = document.getElementById('lighting-canvas') as HTMLCanvasElement;
 
     this.pose = new PoseController(videoEl, arCanvas);
+    this.pose.setCalibrationPreviewCanvas(calibCanvas);
 
     this.hud = new HudController(this.state.config, {
       onConfigChange: (cfg) => {
@@ -108,6 +115,8 @@ class RingFitMathApp {
         this.quiz.configure(cfg.tier, cfg.questionMode, cfg.wordProblemBoss);
       },
       onStartGame: (mode) => void this.startGame(mode),
+      onConfirmCalibration: () => this.confirmCalibrationAndCountdown(),
+      onRecalibrate: () => this.recalibrateNow(),
       onSkipCalibration: () => this.skipCalibrationToFallback(),
       onSafetyFallbackResume: () => {
         this.pose.stopCamera();
@@ -329,6 +338,72 @@ class RingFitMathApp {
     this.scene3d.triggerBossHitProjectile(rem > 0 ? 2 : 0);
   }
 
+  private formatModeSummary(): string {
+    const tierNames: Record<string, string> = {
+      basic: '基礎 (2,5,10)',
+      intermediate: '進階 (3,4,6)',
+      advanced: '高手 (7,8,9)',
+      all: '全範圍 (1–9)',
+    };
+    const playNames: Record<string, string> = {
+      standard: '單人 90 秒',
+      relay: '課堂接力',
+      raid: '全班打魔王',
+    };
+    const world = WORLDS.find((w) => w.id === this.progression.getSelectedWorld()) ?? WORLDS[0];
+    return `${tierNames[this.state.config.tier] ?? '基礎'} · ${playNames[this.state.config.playMode] ?? '單人'} · ${world.icon} ${world.name}`;
+  }
+
+  private enterCalibrationSetupScreen(studentLabel?: string, fallbackNotice?: string): void {
+    this.pendingStudentLabel = studentLabel;
+    this.calibReadyNotified = false;
+    this.pose.beginCalibration();
+    this.state.phase = 'calibrating';
+    this.hud.showCalibrationSetup({
+      modeSummary: this.formatModeSummary(),
+      cameraActive: this.pose.isCameraActive(),
+      studentLabel,
+      fallbackNotice,
+    });
+    const firstReadout = this.pose.updateCalibration(0.016);
+    this.hud.updateCalibrationSetup(firstReadout);
+    if (firstReadout.readyToConfirm) {
+      this.calibReadyNotified = true;
+    }
+  }
+
+  private recalibrateNow(): void {
+    this.audio.play('tick');
+    this.calibReadyNotified = false;
+    this.pose.beginCalibration();
+    const res = this.pose.updateCalibration(0.016);
+    this.hud.updateCalibrationSetup(res);
+  }
+
+  private confirmCalibrationAndCountdown(): void {
+    if (this.state.phase !== 'calibrating') return;
+    this.audio.unlock();
+    this.pose.confirmCalibration();
+    this.countdownRemainingSec = 3.0;
+    this.lastCountdownSecond = 3;
+    this.state.phase = 'countdown';
+    this.hud.showStartCountdown(3, this.pendingStudentLabel);
+    this.audio.play('tick');
+  }
+
+  private launchGameplayNow(): void {
+    this.state.phase = 'playing';
+    this.hud.showGameplay(this.pose.isCameraActive());
+    const callout = this.pendingStudentLabel
+      ? `${this.pendingStudentLabel} 起跑！原地衝刺＋撞破正確乘法光門！`
+      : this.state.config.playMode === 'raid'
+        ? '🛡️ 全班打魔王開始！答啱題同踩怪獸一齊扣爆 500HP！'
+        : '出發！雙手雙腳快擺衝刺＋撞破正確乘法光門！';
+    this.hud.showCallout(callout, 'good');
+    this.pendingStudentLabel = undefined;
+    this.audio.play('go');
+  }
+
   private async startGame(controlMode: ControlMode): Promise<void> {
     this.audio.unlock();
     this.audio.stopSpeech();
@@ -362,60 +437,37 @@ class RingFitMathApp {
     if (controlMode === 'camera') {
       const camRes = await this.pose.startCamera();
       if (camRes.ok) {
-        this.pose.beginCalibration();
-        this.lastCalibSecond = 3;
-        this.state.phase = 'calibrating';
-        this.hud.showCalibration();
-        this.audio.play('tick');
+        this.enterCalibrationSetupScreen();
         return;
       }
-      // Graceful automatic fallback if device has no camera or denied permission
+      // Graceful automatic fallback to simulated calibration confirmation screen when webcam unavailable
       this.state.config.controlMode = 'fallback';
-      this.hud.showGameplay(false);
-      this.hud.showCallout(camRes.error ?? '已切換鍵盤／觸控模式！', 'info');
-      this.state.phase = 'playing';
-      this.audio.play('go');
+      this.enterCalibrationSetupScreen(
+        undefined,
+        '未偵測到鏡頭・已切換模擬體感校準（鍵盤／觸控）',
+      );
       return;
     }
 
     this.pose.stopCamera();
-    this.state.phase = 'playing';
-    this.hud.showGameplay(false);
-    this.hud.showCallout(
-      this.state.config.playMode === 'raid'
-        ? '🛡️ 全班打魔王開始！答啱題同踩怪獸一齊扣爆 500HP！'
-        : '出發！原地衝刺＋撞破正確乘法光門！',
-      'good',
-    );
-    this.audio.play('go');
+    this.enterCalibrationSetupScreen();
   }
 
   private skipCalibrationToFallback(): void {
     this.pose.stopCamera();
     this.state.config.controlMode = 'fallback';
-    this.state.phase = 'playing';
-    this.hud.showGameplay(false);
-    this.hud.showCallout('已切換為鍵盤／觸控模式，立即起跑！', 'info');
-    this.audio.play('go');
+    this.enterCalibrationSetupScreen(
+      this.pendingStudentLabel,
+      '已切換為鍵盤／觸控模式・請按確認開始 3 秒倒數',
+    );
+    this.audio.play('coin');
   }
 
   private beginNextRelayTurn(): void {
     this.state.advanceRelayStudent();
     this.hud.hideRelayHandoff();
     this.scene3d.clearUpcomingObstacles();
-
-    if (this.pose.isCameraActive()) {
-      this.pose.beginCalibration();
-      this.lastCalibSecond = 3;
-      this.state.phase = 'calibrating';
-      this.hud.showCalibration(`第 ${this.state.relayStudentIndex} 位同學`);
-      this.audio.play('tick');
-    } else {
-      this.state.phase = 'playing';
-      this.hud.showGameplay(false);
-      this.hud.showCallout(`第 ${this.state.relayStudentIndex} 位同學起跑！`, 'good');
-      this.audio.play('go');
-    }
+    this.enterCalibrationSetupScreen(`第 ${this.state.relayStudentIndex} 位同學`);
   }
 
   private returnToMenu(): void {
@@ -530,17 +582,25 @@ class RingFitMathApp {
       case 'calibrating': {
         this.scene3d.renderAmbient(dt);
         const res = this.pose.updateCalibration(dt);
-        const secInt = Math.max(1, Math.ceil(res.remainingSec));
-        if (secInt !== this.lastCalibSecond) {
-          this.lastCalibSecond = secInt;
+        this.hud.updateCalibrationSetup(res);
+        if (res.readyToConfirm && !this.calibReadyNotified) {
+          this.calibReadyNotified = true;
+          this.audio.play('coin');
+        }
+        break;
+      }
+
+      case 'countdown': {
+        this.scene3d.renderAmbient(dt);
+        this.countdownRemainingSec = Math.max(0, this.countdownRemainingSec - dt);
+        const secInt = Math.max(1, Math.ceil(this.countdownRemainingSec));
+        if (secInt !== this.lastCountdownSecond && this.countdownRemainingSec > 0) {
+          this.lastCountdownSecond = secInt;
           this.audio.play('tick');
         }
-        this.hud.updateCalibration(res.remainingSec, res.statusText);
-        if (res.done) {
-          this.state.phase = 'playing';
-          this.hud.showGameplay(this.pose.isCameraActive());
-          this.hud.showCallout('校準完成！原地跑起出發！', 'good');
-          this.audio.play('go');
+        this.hud.updateStartCountdown(this.countdownRemainingSec);
+        if (this.countdownRemainingSec <= 0) {
+          this.launchGameplayNow();
         }
         break;
       }
@@ -757,6 +817,13 @@ class RingFitMathApp {
       }),
       startFallbackGame: () => {
         void this.startGame('fallback');
+      },
+      confirmCalibrationNow: () => this.confirmCalibrationAndCountdown(),
+      skipCountdownNow: () => {
+        if (this.state.phase === 'countdown') {
+          this.countdownRemainingSec = 0;
+          this.launchGameplayNow();
+        }
       },
       setLane: (lane) => this.fallback.setLane(lane),
       triggerJump: () => this.fallback.triggerJump(),

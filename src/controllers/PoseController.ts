@@ -17,6 +17,19 @@ export interface MotionInputSnapshot {
   cameraActive: boolean;
 }
 
+export interface CalibrationReadout {
+  readyToConfirm: boolean;
+  progressPct: number;
+  hasBody: boolean;
+  positionOk: boolean;
+  positionMessage: string;
+  heightMessage: string;
+  thresholdMessage: string;
+  statusText: string;
+  cameraActive: boolean;
+  sampleCount: number;
+}
+
 interface CalibrationBaseline {
   shoulderY: number;
   hipY: number;
@@ -42,22 +55,24 @@ const POSE_CONNECTIONS: Array<[number, number]> = [
 
 const LANDING_COOLDOWN_MS = 250;
 const RUN_INERTIA_SECONDS = 0.6;
-const CALIBRATION_DURATION_SEC = 3.0;
+const CALIBRATION_SAMPLE_SEC = 1.8;
 
 /**
  * 100% Local in-browser MediaPipe Pose Landmarker controller.
  * Features:
- * - 3-second standing height auto-calibration (shoulder/hip/torso baseline)
+ * - Interactive player position recognition & standing height auto-calibration
  * - Relative torso-ratio hysteresis for Jump & Squat + 250ms landing cooldown
  * - Dual Arm-Swing + Leg-Drive velocity tracking + alternating cadence + 0.6s inertia buffer
  * - 3-lane mirrored horizontal tracking with Classroom Narrow Mode lean support
  * - Safety distance & out-of-frame detection
- * - Mirrored AR skeleton mini-canvas renderer
+ * - Mirrored AR skeleton mini-canvas & calibration preview renderer
  */
 export class PoseController {
   private videoEl: HTMLVideoElement;
   private arCanvas: HTMLCanvasElement;
   private arCtx: CanvasRenderingContext2D;
+  private calibCanvas: HTMLCanvasElement | null = null;
+  private calibCtx: CanvasRenderingContext2D | null = null;
 
   private poseLandmarker: PoseLandmarker | null = null;
   private stream: MediaStream | null = null;
@@ -71,6 +86,7 @@ export class PoseController {
 
   // Calibration state
   private calibrating = false;
+  private calibrationLocked = false;
   private calibElapsed = 0;
   private calibSamples: CalibrationBaseline[] = [];
   private baseline: CalibrationBaseline = {
@@ -115,6 +131,11 @@ export class PoseController {
       throw new Error('Could not initialize AR preview 2D context');
     }
     this.arCtx = ctx;
+  }
+
+  public setCalibrationPreviewCanvas(canvas: HTMLCanvasElement | null): void {
+    this.calibCanvas = canvas;
+    this.calibCtx = canvas ? canvas.getContext('2d') : null;
   }
 
   public isCameraActive(): boolean {
@@ -207,6 +228,7 @@ export class PoseController {
 
   public beginCalibration(): void {
     this.calibrating = true;
+    this.calibrationLocked = false;
     this.calibElapsed = 0;
     this.calibSamples = [];
     this.posture = 'stand';
@@ -222,78 +244,126 @@ export class PoseController {
     this.safeFrames = 0;
   }
 
-  public updateCalibration(dt: number): {
-    done: boolean;
-    remainingSec: number;
-    hasBody: boolean;
-    statusText: string;
-  } {
+  public confirmCalibration(): void {
+    this.finalizeCalibration();
+    this.calibrationLocked = true;
+    this.calibrating = false;
+  }
+
+  public updateCalibration(dt: number): CalibrationReadout {
+    if (!this.cameraReady) {
+      // Simulated / Keyboard-Touch fallback mode: show clean preview & ready-to-confirm specs immediately
+      this.calibElapsed = CALIBRATION_SAMPLE_SEC;
+      this.calibrationLocked = true;
+      this.renderARPreview(1, 'stand', 0.25, false, true);
+      const torsoPct = Math.round(this.baseline.torsoLength * 100);
+      return {
+        readyToConfirm: true,
+        progressPct: 100,
+        hasBody: true,
+        positionOk: true,
+        positionMessage: '模擬體感已就緒（免鏡頭・鍵盤／觸控操控）',
+        heightMessage: `標準身高基準已套用（軀幹比例 ${torsoPct}%）`,
+        thresholdMessage: '跳起 +24%/+10% · 深蹲 +27%/+13% · 落地 250ms 防誤判',
+        statusText: '全部準備完成！按「確認」即可進入 3 秒倒數起跑！',
+        cameraActive: false,
+        sampleCount: 0,
+      };
+    }
+
     this.detectCurrentFrame();
     const lm = this.latestLandmarks;
     const hasBody = Boolean(lm && lm.length >= 29);
 
+    let positionOk = false;
+    let positionMessage = '未偵測到全身，請站於鏡頭前約 1.8–2.5 米處';
+
     if (hasBody && lm) {
       const sample = this.extractMetrics(lm);
       if (sample) {
-        this.calibSamples.push(sample);
+        const tooClose = sample.shoulderWidth > 0.42;
+        const offCenter = sample.centerX < 0.24 || sample.centerX > 0.76 || sample.shoulderY < 0.08;
+
+        if (tooClose) {
+          positionMessage = '企得太近鏡頭啦！請退後一步回到安全綠圈內';
+        } else if (offCenter) {
+          positionMessage = '請移向鏡頭畫面正中央安全綠圈內';
+        } else {
+          positionOk = true;
+          positionMessage = '已企穩安全綠圈中央，全身距離完美！';
+          if (!this.calibrationLocked) {
+            this.calibSamples.push(sample);
+            this.calibElapsed = Math.min(CALIBRATION_SAMPLE_SEC, this.calibElapsed + dt);
+            // Update live preview baseline smoothly so Jump/Squat guide lines lock onto the student's body
+            this.applySamplesToBaseline();
+            if (this.calibElapsed >= CALIBRATION_SAMPLE_SEC) {
+              this.finalizeCalibration();
+              this.calibrationLocked = true;
+            }
+          }
+        }
       }
     }
 
-    // Even if user steps in gradually, keep counting when camera is active or simulated
-    if (hasBody || !this.cameraReady) {
-      this.calibElapsed += dt;
-    } else {
-      // Gentle wait if nobody is in frame yet
-      this.calibElapsed += dt * 0.35;
-    }
+    this.renderARPreview(1, 'stand', 0, !positionOk && hasBody, true);
 
-    this.renderARPreview(this.lane, this.posture, this.runIntensity, false);
+    const progressPct = Math.min(100, Math.round((this.calibElapsed / CALIBRATION_SAMPLE_SEC) * 100));
+    const torsoPct = Math.round(this.baseline.torsoLength * 100);
+    const heightMessage = this.calibrationLocked
+      ? `已鎖定身高基準（軀幹比例 ${torsoPct}%，採樣 ${this.calibSamples.length} 幀）`
+      : positionOk
+        ? `企定定自動量度中… ${progressPct}%（已採樣 ${this.calibSamples.length} 幀）`
+        : '等待進入安全綠圈後開始自動量度身高…';
 
-    const remaining = Math.max(0, CALIBRATION_DURATION_SEC - this.calibElapsed);
-    if (this.calibElapsed >= CALIBRATION_DURATION_SEC) {
-      this.finalizeCalibration();
-      return {
-        done: true,
-        remainingSec: 0,
-        hasBody,
-        statusText: '校準完成！準備起跑！',
-      };
-    }
+    const jumpLabel = this.quietMode ? '舉手跳 +34%/+14%' : '跳起 +24%/+10%';
+    const squatLabel = this.quietMode ? '壓手蹲 +26%/+10%' : '深蹲 +27%/+13%';
+    const thresholdMessage = `${jumpLabel} · ${squatLabel} · 落地 250ms 防誤判`;
 
-    const statusText = hasBody
-      ? `已偵測到全身關節（採樣 ${this.calibSamples.length} 幀）… 保持企定定！`
-      : '請確保肩膀同大腿都入鏡，企喺綠圈中間…';
+    const statusText = this.calibrationLocked
+      ? '校準完成！檢查好位置與跳蹲紅藍線後，按下方「確認」開始 3 秒倒數！'
+      : positionOk
+        ? '好！保持企定定唔好郁，正在記錄肩高與軀幹基準…'
+        : positionMessage;
 
     return {
-      done: false,
-      remainingSec: remaining,
+      readyToConfirm: this.calibrationLocked,
+      progressPct,
       hasBody,
+      positionOk,
+      positionMessage,
+      heightMessage,
+      thresholdMessage,
       statusText,
+      cameraActive: true,
+      sampleCount: this.calibSamples.length,
+    };
+  }
+
+  private applySamplesToBaseline(): void {
+    if (this.calibSamples.length === 0) return;
+    const n = this.calibSamples.length;
+    const sum = this.calibSamples.reduce(
+      (acc, s) => ({
+        shoulderY: acc.shoulderY + s.shoulderY,
+        hipY: acc.hipY + s.hipY,
+        torsoLength: acc.torsoLength + s.torsoLength,
+        centerX: acc.centerX + s.centerX,
+        shoulderWidth: acc.shoulderWidth + s.shoulderWidth,
+      }),
+      { shoulderY: 0, hipY: 0, torsoLength: 0, centerX: 0, shoulderWidth: 0 },
+    );
+    this.baseline = {
+      shoulderY: sum.shoulderY / n,
+      hipY: sum.hipY / n,
+      torsoLength: Math.max(0.11, sum.torsoLength / n),
+      centerX: sum.centerX / n,
+      shoulderWidth: Math.max(0.08, sum.shoulderWidth / n),
     };
   }
 
   private finalizeCalibration(): void {
     this.calibrating = false;
-    if (this.calibSamples.length > 0) {
-      const n = this.calibSamples.length;
-      const sum = this.calibSamples.reduce(
-        (acc, s) => ({
-          shoulderY: acc.shoulderY + s.shoulderY,
-          hipY: acc.hipY + s.hipY,
-          torsoLength: acc.torsoLength + s.torsoLength,
-          centerX: acc.centerX + s.centerX,
-          shoulderWidth: acc.shoulderWidth + s.shoulderWidth,
-        }),
-        { shoulderY: 0, hipY: 0, torsoLength: 0, centerX: 0, shoulderWidth: 0 },
-      );
-      this.baseline = {
-        shoulderY: sum.shoulderY / n,
-        hipY: sum.hipY / n,
-        torsoLength: Math.max(0.11, sum.torsoLength / n),
-        centerX: sum.centerX / n,
-        shoulderWidth: Math.max(0.08, sum.shoulderWidth / n),
-      };
-    }
+    this.applySamplesToBaseline();
   }
 
   public update(dt: number, nowMs: number): MotionInputSnapshot {
@@ -645,11 +715,39 @@ export class PoseController {
     posture: PostureState,
     runIntensity: number,
     safetyWarning: boolean,
+    mirrorToCalibCanvas = false,
   ): void {
-    const ctx = this.arCtx;
-    const w = this.arCanvas.width;
-    const h = this.arCanvas.height;
+    this.drawPreviewOnContext(
+      this.arCtx,
+      this.arCanvas.width,
+      this.arCanvas.height,
+      lane,
+      posture,
+      runIntensity,
+      safetyWarning,
+    );
+    if (mirrorToCalibCanvas && this.calibCtx && this.calibCanvas) {
+      this.drawPreviewOnContext(
+        this.calibCtx,
+        this.calibCanvas.width,
+        this.calibCanvas.height,
+        lane,
+        posture,
+        runIntensity,
+        safetyWarning,
+      );
+    }
+  }
 
+  private drawPreviewOnContext(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    lane: LaneIndex,
+    posture: PostureState,
+    runIntensity: number,
+    safetyWarning: boolean,
+  ): void {
     ctx.clearRect(0, 0, w, h);
 
     // Background: Privacy-first stylized dark navy filter hides raw facial details by default
