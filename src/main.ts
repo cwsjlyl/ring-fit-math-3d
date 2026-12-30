@@ -1,0 +1,580 @@
+import './style.css';
+import * as THREE from 'three';
+import { AudioManager } from './core/AudioManager';
+import { Preloader } from './core/Preloader';
+import { FallbackController } from './controllers/FallbackController';
+import { PoseController, type LaneIndex, type MotionInputSnapshot } from './controllers/PoseController';
+import { GameState, type ControlMode } from './logic/GameState';
+import { MathQuizManager, type MathQuestion } from './logic/MathQuizManager';
+import { RingFitScene } from './scenes/RingFitScene';
+import { HudController } from './ui/HudController';
+
+declare global {
+  interface Window {
+    __RING_FIT_DEBUG__?: RingFitDebugBridge;
+  }
+}
+
+export interface RingFitDebugBridge {
+  getState: () => {
+    phase: string;
+    score: number;
+    coins: number;
+    streak: number;
+    feverActive: boolean;
+    lane: LaneIndex;
+    bossActive: boolean;
+    bossDefeated: boolean;
+    accuracy: number;
+    reviewFacts: string[];
+    activeQuestion: MathQuestion | null;
+    exercise: GameState['exercise'];
+  };
+  startFallbackGame: () => void;
+  setLane: (lane: LaneIndex) => void;
+  triggerJump: () => void;
+  triggerSquat: () => void;
+  pumpRun: () => void;
+  spawnQuizNow: (isBossUltimate?: boolean) => MathQuestion;
+  resolveCurrentGate: (answerCorrect: boolean) => void;
+  triggerBossNow: () => void;
+  finishGameNow: () => void;
+  setSafetyWarning: (active: boolean) => void;
+}
+
+class RingFitMathApp {
+  private readonly audio = new AudioManager();
+  private readonly preloader = new Preloader();
+  private readonly state = new GameState();
+  private readonly quiz = new MathQuizManager();
+  private readonly fallback = new FallbackController();
+
+  private pose!: PoseController;
+  private scene3d!: RingFitScene;
+  private hud!: HudController;
+
+  private rafId = 0;
+  private lastTimestamp = performance.now();
+  private lastCalibSecond = 3;
+  private lastLane: LaneIndex = 1;
+  private lastInput: MotionInputSnapshot = {
+    lane: 1,
+    posture: 'stand',
+    jumpTriggered: false,
+    squatTriggered: false,
+    stepDelta: 0,
+    runIntensity: 0.5,
+    safetyWarning: false,
+    safetyReason: '',
+    cameraActive: false,
+  };
+  private bossVictoryDelaySec = 0;
+
+  public async boot(): Promise<void> {
+    const videoEl = document.getElementById('webcam-video') as HTMLVideoElement;
+    const arCanvas = document.getElementById('ar-skeleton-canvas') as HTMLCanvasElement;
+    const canvasContainer = document.getElementById('canvas-container') as HTMLElement;
+    const lightingCanvas = document.getElementById('lighting-canvas') as HTMLCanvasElement;
+
+    this.pose = new PoseController(videoEl, arCanvas);
+
+    this.hud = new HudController(this.state.config, {
+      onConfigChange: (cfg) => {
+        this.state.config = { ...cfg };
+        this.pose.narrowMode = cfg.narrowMode;
+        this.pose.quietMode = cfg.quietMode;
+        this.pose.privacyFilter = cfg.privacyFilter;
+        this.audio.voiceReadout = cfg.voiceReadout;
+        this.fallback.autoJog = cfg.autoJog;
+        this.quiz.configure(cfg.tier, cfg.questionMode);
+      },
+      onStartGame: (mode) => void this.startGame(mode),
+      onSkipCalibration: () => this.skipCalibrationToFallback(),
+      onSafetyFallbackResume: () => {
+        this.pose.stopCamera();
+        this.fallback.setSimulatedSafetyWarning(false);
+        this.state.config.controlMode = 'fallback';
+        this.state.phase = 'playing';
+        this.hud.hideSafetyPause();
+        this.hud.showGameplay(false);
+      },
+      onRelayNextStudent: () => this.beginNextRelayTurn(),
+      onPlayAgain: () => void this.startGame(this.state.config.controlMode),
+      onBackToMenu: () => this.returnToMenu(),
+      onToggleQuiet: () => {
+        this.state.config.quietMode = !this.state.config.quietMode;
+        this.pose.quietMode = this.state.config.quietMode;
+        this.hud.setConfigState(this.state.config);
+        this.hud.showCallout(
+          this.state.config.quietMode
+            ? '已開啟「低衝擊靜音模式」：舉雙手＝跳、壓雙手＝踎！'
+            : '已恢復標準全身跳躍／深蹲感應',
+          'info',
+        );
+      },
+      onTogglePrivacy: () => {
+        this.state.config.privacyFilter = !this.state.config.privacyFilter;
+        this.pose.privacyFilter = this.state.config.privacyFilter;
+        this.hud.setConfigState(this.state.config);
+        this.hud.showCallout(
+          this.state.config.privacyFilter ? '已開啟私隱骨架濾鏡（隱藏人臉）' : '已顯示柔和暗化鏡像畫面',
+          'info',
+        );
+      },
+      onToggleNarrow: () => {
+        this.state.config.narrowMode = !this.state.config.narrowMode;
+        this.pose.narrowMode = this.state.config.narrowMode;
+        this.hud.setConfigState(this.state.config);
+        this.hud.showCallout(
+          this.state.config.narrowMode ? '已開啟「課室窄位模式」微傾身轉線！' : '已切換為標準三線移動範圍',
+          'info',
+        );
+      },
+      onToggleAutoJog: () => {
+        this.state.config.autoJog = !this.state.config.autoJog;
+        this.fallback.autoJog = this.state.config.autoJog;
+        this.hud.setConfigState(this.state.config);
+        this.hud.showCallout(
+          this.state.config.autoJog ? '已開啟自動慢跑' : '已關閉自動慢跑（按 Shift/J 衝刺）',
+          'info',
+        );
+      },
+      onToggleMute: () => this.audio.toggleMute(),
+    });
+
+    this.fallback.bindTouchButtons(this.hud.getTouchButtons());
+
+    // Preload all resources with progress bar
+    const assets = await this.preloader.loadAll(this.audio, (pct, msg) => {
+      this.hud.updatePreloader(pct, msg);
+    });
+
+    this.hud.setPixelBadgeImage(assets.pixelBadgeImage);
+
+    this.scene3d = new RingFitScene(canvasContainer, lightingCanvas, assets, {
+      onCoinCollected: () => {
+        this.state.addCoin(1);
+        this.audio.play('coin');
+      },
+      onObstacleHit: (kind) => {
+        this.audio.play('bump');
+        this.hud.showCallout(
+          kind === 'hurdle' ? '哎呀！下次記得跳起避開黃色木欄！' : '哎呀！下次記得踎低穿過藍色橫木！',
+          'warn',
+        );
+      },
+      onPreQuizClearNotice: () => {
+        this.hud.showCallout('答題衝刺帶就到！前方障礙已清空，準備心算！', 'info');
+      },
+      onQuizGateSpawned: (question) => {
+        this.audio.speakQuestion(question.a, question.b, question.mode, question.product);
+      },
+      onRequestNextQuestion: (isBossUltimate) => this.quiz.nextQuestion(isBossUltimate),
+      onGateEntered: (question, chosenLane, pos) => this.handleGateResolution(question, chosenLane, pos),
+      onBossDefeated: () => {
+        this.state.bossDefeated = true;
+        this.audio.play('boss_hit');
+        this.audio.play('victory');
+        this.scene3d.player.setVictoryMode(true);
+        this.hud.showCallout('太勁啦！懶惰數字獸被你擊飛上太空！', 'fever');
+        this.bossVictoryDelaySec = 2.4;
+        this.state.phase = 'boss_victory';
+      },
+    });
+
+    window.addEventListener('resize', () => this.scene3d.resize());
+    window.addEventListener('beforeunload', () => this.dispose());
+
+    this.exposeDebugBridge();
+
+    // Brief celebratory transition from Preloader to Start Menu
+    window.setTimeout(() => {
+      this.state.phase = 'menu';
+      this.hud.showMenu();
+    }, 220);
+
+    this.lastTimestamp = performance.now();
+    this.rafId = requestAnimationFrame((now) => this.loop(now));
+  }
+
+  private async startGame(controlMode: ControlMode): Promise<void> {
+    this.audio.unlock();
+    this.audio.stopSpeech();
+    this.state.config.controlMode = controlMode;
+    this.pose.narrowMode = this.state.config.narrowMode;
+    this.pose.quietMode = this.state.config.quietMode;
+    this.pose.privacyFilter = this.state.config.privacyFilter;
+    this.audio.voiceReadout = this.state.config.voiceReadout;
+    this.fallback.autoJog = this.state.config.autoJog;
+    this.quiz.configure(this.state.config.tier, this.state.config.questionMode);
+    this.quiz.resetSession();
+    this.state.resetForNewGame();
+    this.fallback.reset();
+    this.scene3d.resetForNewRun();
+    this.lastLane = 1;
+    this.bossVictoryDelaySec = 0;
+
+    if (controlMode === 'camera') {
+      const camRes = await this.pose.startCamera();
+      if (camRes.ok) {
+        this.pose.beginCalibration();
+        this.lastCalibSecond = 3;
+        this.state.phase = 'calibrating';
+        this.hud.showCalibration();
+        this.audio.play('tick');
+        return;
+      }
+      // Graceful automatic fallback if device has no camera or denied permission
+      this.state.config.controlMode = 'fallback';
+      this.hud.showGameplay(false);
+      this.hud.showCallout(camRes.error ?? '已切換鍵盤／觸控模式！', 'info');
+      this.state.phase = 'playing';
+      this.audio.play('go');
+      return;
+    }
+
+    this.pose.stopCamera();
+    this.state.phase = 'playing';
+    this.hud.showGameplay(false);
+    this.hud.showCallout('出發！原地衝刺＋撞破正確乘法光門！', 'good');
+    this.audio.play('go');
+  }
+
+  private skipCalibrationToFallback(): void {
+    this.pose.stopCamera();
+    this.state.config.controlMode = 'fallback';
+    this.state.phase = 'playing';
+    this.hud.showGameplay(false);
+    this.hud.showCallout('已切換為鍵盤／觸控模式，立即起跑！', 'info');
+    this.audio.play('go');
+  }
+
+  private beginNextRelayTurn(): void {
+    this.state.advanceRelayStudent();
+    this.hud.hideRelayHandoff();
+    this.scene3d.clearUpcomingObstacles();
+
+    if (this.pose.isCameraActive()) {
+      this.pose.beginCalibration();
+      this.lastCalibSecond = 3;
+      this.state.phase = 'calibrating';
+      this.hud.showCalibration(`第 ${this.state.relayStudentIndex} 位同學`);
+      this.audio.play('tick');
+    } else {
+      this.state.phase = 'playing';
+      this.hud.showGameplay(false);
+      this.hud.showCallout(`第 ${this.state.relayStudentIndex} 位同學起跑！`, 'good');
+      this.audio.play('go');
+    }
+  }
+
+  private returnToMenu(): void {
+    this.pose.stopCamera();
+    this.fallback.setSimulatedSafetyWarning(false);
+    this.scene3d.resetForNewRun();
+    this.state.phase = 'menu';
+    this.hud.showMenu();
+  }
+
+  private handleGateResolution(question: MathQuestion, chosenLane: LaneIndex, hitPos: THREE.Vector3): void {
+    const isCorrect = chosenLane === question.correctLane;
+    this.quiz.recordOutcome(question, isCorrect);
+
+    if (isCorrect) {
+      const { triggeredFever } = this.state.recordCorrectAnswer(question.isBossUltimate);
+      this.scene3d.juice.triggerCorrectGate(hitPos, this.state.streak, this.state.feverActive);
+      this.audio.play('correct', this.state.streak);
+      if (triggeredFever) {
+        this.audio.play('fever');
+        this.hud.showCallout('🔥 FEVER 黃金火焰吸金模式啟動！', 'fever');
+      } else {
+        this.hud.showCallout(`答啱啦！${question.fullEquation}（衝刺加速！）`, 'good');
+      }
+      this.checkRelayOrFinishAfterQuestion();
+    } else {
+      // Pedagogical "Stop & Learn" 2.5s visual coin array teaching pause (no lives lost, no Game Over!)
+      this.state.recordWrongAnswer();
+      this.scene3d.juice.triggerWrongGate(hitPos);
+      this.scene3d.player.triggerStumble();
+      this.audio.play('wrong');
+      this.state.teachingTimerSec = 2.5;
+      this.state.phase = 'wrong_teaching';
+      this.hud.showTeachingPopup(question);
+    }
+  }
+
+  private checkRelayOrFinishAfterQuestion(): void {
+    if (this.state.phase === 'boss_victory' || this.state.phase === 'gameover') return;
+    if (this.state.shouldTriggerRelayHandoff()) {
+      this.triggerRelayHandoff();
+    }
+  }
+
+  private triggerRelayHandoff(): void {
+    this.audio.play('whistle');
+    this.state.phase = 'relay_handoff';
+    this.hud.showRelayHandoff(this.state.relayStudentIndex, this.quiz.getAccuracyPercent());
+  }
+
+  private finishGame(): void {
+    this.state.phase = 'gameover';
+    this.audio.play('victory');
+    this.hud.showResultReport(
+      this.state,
+      this.quiz.getAccuracyPercent(),
+      this.quiz.totalCorrect,
+      this.quiz.totalAnswered,
+      this.quiz.getReviewFacts(),
+    );
+  }
+
+  private loop(nowMs: number): void {
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastTimestamp) / 1000));
+    this.lastTimestamp = nowMs;
+
+    switch (this.state.phase) {
+      case 'loading':
+      case 'menu':
+      case 'gameover':
+        this.scene3d.renderAmbient(dt);
+        break;
+
+      case 'calibrating': {
+        this.scene3d.renderAmbient(dt);
+        const res = this.pose.updateCalibration(dt);
+        const secInt = Math.max(1, Math.ceil(res.remainingSec));
+        if (secInt !== this.lastCalibSecond) {
+          this.lastCalibSecond = secInt;
+          this.audio.play('tick');
+        }
+        this.hud.updateCalibration(res.remainingSec, res.statusText);
+        if (res.done) {
+          this.state.phase = 'playing';
+          this.hud.showGameplay(this.pose.isCameraActive());
+          this.hud.showCallout('校準完成！原地跑起出發！', 'good');
+          this.audio.play('go');
+        }
+        break;
+      }
+
+      case 'paused_safety': {
+        const input = this.sampleActiveInput(dt, nowMs);
+        this.scene3d.updateGameplay(
+          dt,
+          input.lane,
+          'stand',
+          0,
+          this.state.feverActive,
+          this.state.bossActive,
+          this.state.bossCharge,
+          false,
+        );
+        if (!input.safetyWarning) {
+          this.hud.hideSafetyPause();
+          this.state.phase = 'playing';
+          this.hud.showCallout('回到安全綠圈，繼續跑！', 'good');
+        }
+        break;
+      }
+
+      case 'wrong_teaching': {
+        this.state.teachingTimerSec = Math.max(0, this.state.teachingTimerSec - dt);
+        this.hud.updateTeachingTimer(this.state.teachingTimerSec);
+        this.scene3d.updateGameplay(
+          dt,
+          this.lastInput.lane,
+          'stand',
+          0,
+          false,
+          this.state.bossActive,
+          this.state.bossCharge,
+          false,
+        );
+        if (this.state.teachingTimerSec <= 0) {
+          this.hud.hideTeachingPopup();
+          this.state.phase = 'playing';
+          this.checkRelayOrFinishAfterQuestion();
+        }
+        break;
+      }
+
+      case 'relay_handoff':
+        this.scene3d.renderAmbient(dt);
+        break;
+
+      case 'boss_victory':
+        this.scene3d.updateGameplay(
+          dt,
+          1,
+          'stand',
+          0.35,
+          true,
+          true,
+          100,
+          true,
+        );
+        this.bossVictoryDelaySec -= dt;
+        if (this.bossVictoryDelaySec <= 0) {
+          this.finishGame();
+        }
+        break;
+
+      case 'playing': {
+        const input = this.sampleActiveInput(dt, nowMs);
+        this.lastInput = input;
+
+        if (input.safetyWarning) {
+          this.state.phase = 'paused_safety';
+          this.hud.showSafetyPause(input.safetyReason);
+          break;
+        }
+
+        // Trigger SFX, 280ms input buffering & Exercise counters
+        if (input.lane !== this.lastLane) {
+          this.lastLane = input.lane;
+          this.audio.play('lane');
+        }
+        if (input.jumpTriggered) {
+          this.state.exercise.jumps += 1;
+          this.scene3d.player.triggerJump();
+          this.scene3d.registerBufferedJump();
+          this.audio.play('jump');
+        }
+        if (input.squatTriggered) {
+          this.state.exercise.squats += 1;
+          this.scene3d.registerBufferedSquat();
+          this.audio.play('squat');
+        }
+        if (input.stepDelta > 0) {
+          this.state.exercise.steps += input.stepDelta;
+        }
+
+        // Dynamic energetic synth pulse (speeds up in Fever Mode)
+        this.audio.tickMusic(dt, true, this.state.feverActive, input.runIntensity);
+
+        // Timers & Boss activation (final 24s of standard 90s run)
+        this.state.timeRemainingSec = Math.max(0, this.state.timeRemainingSec - dt);
+        if (this.state.config.playMode === 'relay') {
+          this.state.relayTimeRemainingSec = Math.max(0, this.state.relayTimeRemainingSec - dt);
+          if (this.state.shouldTriggerRelayHandoff() && !this.scene3d.getActiveQuestion()) {
+            this.triggerRelayHandoff();
+            break;
+          }
+        } else if (
+          !this.state.bossActive &&
+          !this.state.bossDefeated &&
+          this.state.timeRemainingSec <= 24
+        ) {
+          this.state.bossActive = true;
+          this.scene3d.activateBossEncounter();
+          this.hud.showCallout('💤 懶惰數字獸 Boss 擋路！快跑蓄力擊飛佢！', 'fever');
+          this.audio.play('fever');
+        }
+
+        if (this.state.bossActive && !this.state.bossDefeated) {
+          const chargeRate = 10 + input.runIntensity * 22;
+          this.state.bossCharge = Math.min(100, this.state.bossCharge + chargeRate * dt);
+        }
+
+        const { distanceDelta } = this.scene3d.updateGameplay(
+          dt,
+          input.lane,
+          input.posture,
+          input.runIntensity,
+          this.state.feverActive,
+          this.state.bossActive,
+          this.state.bossCharge,
+          true,
+        );
+        this.state.exercise.distanceMeters += distanceDelta;
+
+        this.hud.updateHudFrame(
+          this.state,
+          this.scene3d.getActiveQuestion(),
+          input.lane,
+          input.posture,
+          input.runIntensity,
+        );
+
+        if (this.state.timeRemainingSec <= 0) {
+          this.finishGame();
+        }
+        break;
+      }
+    }
+
+    this.rafId = requestAnimationFrame((t) => this.loop(t));
+  }
+
+  private sampleActiveInput(dt: number, nowMs: number): MotionInputSnapshot {
+    if (this.state.config.controlMode === 'camera' && this.pose.isCameraActive()) {
+      return this.pose.update(dt, nowMs);
+    }
+    const fb = this.fallback.update(dt);
+    this.pose.renderSimulatedPreview(fb.lane, fb.posture, fb.runIntensity, fb.safetyWarning);
+    return fb;
+  }
+
+  private exposeDebugBridge(): void {
+    window.__RING_FIT_DEBUG__ = {
+      getState: () => ({
+        phase: this.state.phase,
+        score: this.state.score,
+        coins: this.state.coins,
+        streak: this.state.streak,
+        feverActive: this.state.feverActive,
+        lane: this.lastInput.lane,
+        bossActive: this.state.bossActive,
+        bossDefeated: this.state.bossDefeated,
+        accuracy: this.quiz.getAccuracyPercent(),
+        reviewFacts: this.quiz.getReviewFacts(),
+        activeQuestion: this.scene3d.getActiveQuestion(),
+        exercise: { ...this.state.exercise },
+      }),
+      startFallbackGame: () => {
+        void this.startGame('fallback');
+      },
+      setLane: (lane) => this.fallback.setLane(lane),
+      triggerJump: () => this.fallback.triggerJump(),
+      triggerSquat: () => this.fallback.triggerSquat(),
+      pumpRun: () => this.fallback.pumpRun(),
+      spawnQuizNow: (isBossUltimate = false) => {
+        const q = this.scene3d.spawnQuizGateNow(isBossUltimate, -22);
+        this.hud.updateHudFrame(
+          this.state,
+          q,
+          this.lastInput.lane,
+          this.lastInput.posture,
+          this.lastInput.runIntensity,
+        );
+        return q;
+      },
+      resolveCurrentGate: (answerCorrect: boolean) => {
+        const q = this.scene3d.getActiveQuestion() ?? this.scene3d.spawnQuizGateNow(false, -10);
+        const chosenLane = answerCorrect
+          ? q.correctLane
+          : (((q.correctLane + 1) % 3) as LaneIndex);
+        this.fallback.setLane(chosenLane);
+        this.handleGateResolution(q, chosenLane, new THREE.Vector3(0, 1.8, 0));
+      },
+      triggerBossNow: () => {
+        this.state.bossActive = true;
+        this.state.bossCharge = 85;
+        this.scene3d.activateBossEncounter();
+      },
+      finishGameNow: () => this.finishGame(),
+      setSafetyWarning: (active: boolean) => this.fallback.setSimulatedSafetyWarning(active),
+    };
+  }
+
+  private dispose(): void {
+    cancelAnimationFrame(this.rafId);
+    this.pose.dispose();
+    this.fallback.dispose();
+    this.scene3d.dispose();
+    this.audio.dispose();
+  }
+}
+
+const app = new RingFitMathApp();
+void app.boot();

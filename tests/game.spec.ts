@@ -1,0 +1,207 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const SCREENSHOT_DIR = 'test-results/screenshots';
+
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function boxesOverlap(a: Box, b: Box, margin = 2): boolean {
+  return (
+    a.x + margin < b.x + b.width &&
+    a.x + a.width - margin > b.x &&
+    a.y + margin < b.y + b.height &&
+    a.y + a.height - margin > b.y
+  );
+}
+
+async function waitForMenuReady(page: Page): Promise<void> {
+  await page.goto('/');
+  await expect(page.locator('#menu-screen')).toHaveClass(/active/, { timeout: 15_000 });
+  await expect(page.locator('#canvas-container canvas')).toBeVisible();
+}
+
+async function assertWebGLCanvasAlive(page: Page): Promise<void> {
+  const canvasInfo = await page.evaluate(() => {
+    const canvas = document.querySelector('#canvas-container canvas') as HTMLCanvasElement | null;
+    if (!canvas) return null;
+    return {
+      width: canvas.width,
+      height: canvas.height,
+      clientWidth: canvas.clientWidth,
+      clientHeight: canvas.clientHeight,
+    };
+  });
+  expect(canvasInfo).not.toBeNull();
+  expect(canvasInfo!.width).toBeGreaterThan(200);
+  expect(canvasInfo!.height).toBeGreaterThan(200);
+}
+
+test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification', () => {
+  test('Desktop 1920x1080: Menu, HUD Quiz Board, Correct Acceleration/Fever, Wrong Visual Array Popup & Dual Report Card', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('response', (res) => {
+      if (res.status() >= 400) consoleErrors.push(`HTTP ${res.status()}: ${res.url()}`);
+    });
+    page.on('pageerror', (err) => consoleErrors.push(err.message));
+
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await waitForMenuReady(page);
+    await assertWebGLCanvasAlive(page);
+
+    // Verify menu title & new classroom controls visible, capture Desktop Menu screenshot
+    await expect(page.locator('.menu-title')).toContainText('體感乘法大冒險');
+    await expect(page.locator('#toggle-quiet-mode')).toBeVisible();
+    await expect(page.locator('#toggle-privacy-filter')).toBeChecked();
+    await expect(page.locator('#toggle-voice-readout')).toBeChecked();
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/01-desktop-menu.png` });
+
+    // Select Intermediate tier, toggle Quiet Mode & Start via Keyboard/Touch fallback button
+    await page.locator('#tier-selector button[data-tier="intermediate"]').click();
+    await page.locator('#toggle-quiet-mode').check();
+    await page.locator('#btn-start-fallback').click();
+    await expect(page.locator('#game-hud')).toHaveClass(/visible/);
+    await expect(page.locator('.route-progress-row')).toBeVisible();
+    await expect(page.locator('#btn-hud-quiet')).toHaveClass(/active/);
+    await expect(page.locator('#btn-hud-privacy')).toHaveClass(/active/);
+
+    // Simulate keyboard movement (left, right, jump, squat, sprint)
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(260);
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ShiftLeft');
+    await page.waitForTimeout(260);
+
+    // Spawn Quiz Gate and verify HUD Quiz Banner + non-overlapping layout
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.spawnQuizNow(false));
+    await expect(page.locator('#quiz-banner')).toBeVisible();
+    await page.waitForTimeout(350);
+
+    const statsBox = await page.locator('.hud-stats-panel').boundingBox();
+    const quizBox = await page.locator('#quiz-banner').boundingBox();
+    const arBox = await page.locator('#ar-preview-card').boundingBox();
+    expect(statsBox && quizBox && arBox).toBeTruthy();
+    expect(boxesOverlap(statsBox!, quizBox!)).toBe(false);
+    expect(boxesOverlap(quizBox!, arBox!)).toBe(false);
+
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/02-desktop-hud-quiz.png` });
+
+    // Answer 3 questions correctly to verify acceleration + Fever mode activation!
+    for (let i = 0; i < 3; i++) {
+      await page.evaluate(() => {
+        window.__RING_FIT_DEBUG__?.spawnQuizNow(false);
+        window.__RING_FIT_DEBUG__?.resolveCurrentGate(true);
+      });
+      await page.waitForTimeout(240);
+    }
+
+    const afterCorrectState = await page.evaluate(() => window.__RING_FIT_DEBUG__?.getState());
+    expect(afterCorrectState?.streak).toBe(3);
+    expect(afterCorrectState?.feverActive).toBe(true);
+    expect(afterCorrectState?.score).toBeGreaterThan(300);
+    await expect(page.locator('#hud-streak-chip')).toHaveClass(/fever/);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/03-desktop-fever-surge.png` });
+
+    // Trigger Wrong Answer -> verify 2.5s Visual Coin Array Teaching Popup appears with coin blocks!
+    await page.evaluate(() => {
+      window.__RING_FIT_DEBUG__?.spawnQuizNow(false);
+      window.__RING_FIT_DEBUG__?.resolveCurrentGate(false);
+    });
+    await expect(page.locator('#teaching-overlay')).toHaveClass(/active/);
+    await expect(page.locator('.array-coin-block').first()).toBeVisible();
+    await page.waitForTimeout(450);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/04-desktop-wrong-visual-array.png` });
+
+    // Verify mistake fact was recorded and end report card displays dual badges cleanly
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.finishGameNow());
+    await expect(page.locator('#result-screen')).toHaveClass(/active/);
+    await expect(page.locator('.dim-math')).toBeVisible();
+    await expect(page.locator('.dim-fitness')).toBeVisible();
+    await expect(page.locator('.chip-review').first()).toBeVisible();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/05-desktop-result-report.png` });
+
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('iPad Landscape (1024x768): Menu, HUD Quiz & Touch Controls Non-Overlapping', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await waitForMenuReady(page);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/06-ipad-landscape-menu.png` });
+
+    await page.locator('#btn-start-fallback').click();
+    await expect(page.locator('#game-hud')).toHaveClass(/visible/);
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.spawnQuizNow(false));
+    await expect(page.locator('#quiz-banner')).toBeVisible();
+    await page.waitForTimeout(350);
+
+    const quizBox = await page.locator('#quiz-banner').boundingBox();
+    const touchBox = await page.locator('#touch-controls').boundingBox();
+    const arBox = await page.locator('#ar-preview-card').boundingBox();
+    expect(quizBox && touchBox && arBox).toBeTruthy();
+    expect(boxesOverlap(quizBox!, touchBox!)).toBe(false);
+    expect(boxesOverlap(quizBox!, arBox!)).toBe(false);
+
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/07-ipad-landscape-hud.png` });
+  });
+
+  test('iPad Portrait (768x1024): HUD Quiz, Visual Array Teaching Popup & Result Card', async ({ page }) => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await waitForMenuReady(page);
+    await page.locator('#btn-start-fallback').click();
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.spawnQuizNow(false));
+    await expect(page.locator('#quiz-banner')).toBeVisible();
+    await page.waitForTimeout(350);
+
+    const statsBox = await page.locator('.hud-stats-panel').boundingBox();
+    const quizBox = await page.locator('#quiz-banner').boundingBox();
+    const touchBox = await page.locator('#touch-controls').boundingBox();
+    expect(statsBox && quizBox && touchBox).toBeTruthy();
+    expect(boxesOverlap(statsBox!, quizBox!)).toBe(false);
+    expect(boxesOverlap(quizBox!, touchBox!)).toBe(false);
+
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/08-ipad-portrait-hud.png` });
+
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.resolveCurrentGate(false));
+    await expect(page.locator('#teaching-overlay')).toHaveClass(/active/);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/09-ipad-portrait-teaching.png` });
+  });
+
+  test('Mobile Portrait (390x844): Menu, HUD Quiz Board & End Result Responsive Fit', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await waitForMenuReady(page);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/10-mobile-menu.png` });
+
+    await page.locator('#btn-start-fallback').click();
+    await expect(page.locator('#game-hud')).toHaveClass(/visible/);
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.spawnQuizNow(false));
+    await expect(page.locator('#quiz-banner')).toBeVisible();
+    await page.waitForTimeout(350);
+
+    const quizBox = await page.locator('#quiz-banner').boundingBox();
+    const telemetryBox = await page.locator('.telemetry-card').boundingBox();
+    const touchBox = await page.locator('#touch-controls').boundingBox();
+    expect(quizBox && telemetryBox && touchBox).toBeTruthy();
+    expect(boxesOverlap(quizBox!, telemetryBox!)).toBe(false);
+    expect(boxesOverlap(quizBox!, touchBox!)).toBe(false);
+    expect(quizBox!.x + quizBox!.width).toBeLessThanOrEqual(392);
+
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/11-mobile-hud.png` });
+
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.finishGameNow());
+    await expect(page.locator('#result-screen')).toHaveClass(/active/);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/12-mobile-result.png` });
+  });
+});

@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>體感乘法大冒險 3D — Ring Fit Math 3D</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23f97316'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%23fde047' stroke-width='6'/%3E%3Ctext x='32' y='41' text-anchor='middle' font-size='26' font-weight='900' fill='%23ffffff' font-family='sans-serif'%3E%C3%97%3C/text%3E%3C/svg%3E"
+    />
+    <meta
+      name="description"
+      content="無環純鏡頭體感 3D 個位數乘法運動學習遊戲：原地跑、跳躍、深蹲、左中右閃避障礙，撞破彩虹數學答案門！"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800;900&family=Noto+Sans+TC:wght@500;700;900&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <!-- 3D WebGL Renderer Container -->
+      <div id="canvas-container" aria-label="3D 運動跑道畫面"></div>
+
+      <!-- 2D Dynamic Lighting, Speed Aura & Pixel Combo Layer -->
+      <canvas id="lighting-canvas" aria-hidden="true"></canvas>
+
+      <!-- Hidden Video Feed for 100% Local In-Browser MediaPipe Pose -->
+      <video id="webcam-video" playsinline muted autoplay style="display: none"></video>
+
+      <!-- 1. Preloader Overlay -->
+      <section id="preloader-screen" class="overlay-screen active" aria-live="polite">
+        <div class="preloader-card">
+          <div class="preloader-badge-row">
+            <canvas
+              id="preloader-pixel-icon"
+              class="pixel-art preloader-pixel-icon"
+              width="48"
+              height="48"
+              aria-hidden="true"
+            ></canvas>
+            <span class="pill-tag pill-sun">100% 本機運算・零上傳私隱保護</span>
+          </div>
+          <h1 class="preloader-title">體感乘法大冒險 3D</h1>
+          <p class="preloader-subtitle">Ring Fit Math 3D · 陽光峽谷數學體能跑道</p>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="preloader-bar-wrap">
+            <div class="progress-fill" id="preloader-fill" style="width: 0%"></div>
+          </div>
+          <div class="preloader-status-row">
+            <span id="preloader-status">正在初始化陽光峽谷 3D 場景…</span>
+            <span id="preloader-percent">0%</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Main Start Menu -->
+      <section id="menu-screen" class="overlay-screen" aria-label="遊戲主選單">
+        <div class="menu-shell">
+          <header class="menu-hero">
+            <div class="hero-pills">
+              <span class="pill-tag pill-emerald"><i data-lucide="shield-check"></i> 本地鏡頭體感</span>
+              <span class="pill-tag pill-sun"><i data-lucide="sparkles"></i> 免手持控制器</span>
+            </div>
+            <h1 class="menu-title">體感乘法大冒險 <span class="title-accent">3D</span></h1>
+            <p class="menu-lead">
+              原地跑衝刺、跳起避木欄、踎低穿橫木，衝破正確彩虹乘法光門擊退「懶惰數字獸」！
+            </p>
+          </header>
+
+          <div class="menu-grid">
+            <!-- Column 1: Math Settings -->
+            <div class="config-card">
+              <h2 class="config-heading"><i data-lucide="calculator"></i> 乘法題庫設定</h2>
+
+              <div class="option-group">
+                <span class="option-label">題庫難度分階</span>
+                <div class="segmented-grid" id="tier-selector" role="radiogroup" aria-label="題庫難度分階">
+                  <button type="button" class="seg-btn active" data-tier="basic">
+                    <strong>基礎</strong><small>2, 5, 10</small>
+                  </button>
+                  <button type="button" class="seg-btn" data-tier="intermediate">
+                    <strong>進階</strong><small>3, 4, 6</small>
+                  </button>
+                  <button type="button" class="seg-btn" data-tier="advanced">
+                    <strong>高手</strong><small>7, 8, 9</small>
+                  </button>
+                  <button type="button" class="seg-btn" data-tier="all">
+                    <strong>全範圍</strong><small>1–9 綜合</small>
+                  </button>
+                </div>
+              </div>
+
+              <div class="option-group">
+                <span class="option-label">出題題型</span>
+                <div class="segmented-row" id="qmode-selector" role="radiogroup" aria-label="出題題型">
+                  <button type="button" class="seg-btn active" data-qmode="standard">
+                    <strong>標準求積</strong><small>7 × 8 = ?</small>
+                  </button>
+                  <button type="button" class="seg-btn" data-qmode="reverse">
+                    <strong>逆向填空</strong><small>7 × ? = 56</small>
+                  </button>
+                </div>
+              </div>
+
+              <div class="option-group">
+                <span class="option-label">課堂遊玩模式</span>
+                <div class="segmented-row" id="gmode-selector" role="radiogroup" aria-label="課堂遊玩模式">
+                  <button type="button" class="seg-btn active" data-gmode="standard">
+                    <strong>單人 90 秒</strong><small>含 Boss 決戰</small>
+                  </button>
+                  <button type="button" class="seg-btn" data-gmode="relay">
+                    <strong>課堂接力</strong><small>45秒/5題換人</small>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Column 2: Control & Classroom Safety -->
+            <div class="config-card">
+              <h2 class="config-heading"><i data-lucide="activity"></i> 體感與操控設定</h2>
+
+              <div class="option-group">
+                <span class="option-label">操控模式</span>
+                <div class="segmented-row" id="ctrl-selector" role="radiogroup" aria-label="操控模式">
+                  <button type="button" class="seg-btn active" data-ctrl="camera">
+                    <strong><i data-lucide="camera"></i> 鏡頭體感</strong><small>原地跑／跳／踎</small>
+                  </button>
+                  <button type="button" class="seg-btn" data-ctrl="fallback">
+                    <strong><i data-lucide="keyboard"></i> 鍵盤・觸控</strong><small>免鏡頭即玩</small>
+                  </button>
+                </div>
+              </div>
+
+              <div class="toggle-list">
+                <label class="toggle-item" for="toggle-narrow-mode">
+                  <div class="toggle-copy">
+                    <strong>課室窄位模式</strong>
+                    <small>微幅傾身或小步橫移即可轉線</small>
+                  </div>
+                  <input type="checkbox" id="toggle-narrow-mode" class="switch-input" />
+                </label>
+
+                <label class="toggle-item" for="toggle-quiet-mode">
+                  <div class="toggle-copy">
+                    <strong>低衝擊／靜音模式</strong>
+                    <small>舉雙手＝跳起、雙手下壓＝踎低（零腳步噪音）</small>
+                  </div>
+                  <input type="checkbox" id="toggle-quiet-mode" class="switch-input" />
+                </label>
+
+                <label class="toggle-item" for="toggle-privacy-filter">
+                  <div class="toggle-copy">
+                    <strong>私隱骨架濾鏡（隱藏人臉）</strong>
+                    <small>小視窗預設暗化遮罩，只顯示發光骨骼</small>
+                  </div>
+                  <input type="checkbox" id="toggle-privacy-filter" class="switch-input" checked />
+                </label>
+
+                <label class="toggle-item" for="toggle-voice-readout">
+                  <div class="toggle-copy">
+                    <strong>語音讀題助手</strong>
+                    <small>出題時自動朗讀乘法算式（Web Speech API）</small>
+                  </div>
+                  <input type="checkbox" id="toggle-voice-readout" class="switch-input" checked />
+                </label>
+
+                <label class="toggle-item" for="toggle-auto-jog">
+                  <div class="toggle-copy">
+                    <strong>後備自動慢跑開關</strong>
+                    <small>鍵盤／觸控模式自動勻速向前跑</small>
+                  </div>
+                  <input type="checkbox" id="toggle-auto-jog" class="switch-input" checked />
+                </label>
+              </div>
+
+              <div class="controls-legend">
+                <span><kbd>A</kbd>/<kbd>D</kbd> 或 <kbd>←</kbd><kbd>→</kbd> 轉線</span>
+                <span><kbd>W</kbd>/<kbd>↑</kbd>/<kbd>Space</kbd> 跳起</span>
+                <span><kbd>S</kbd>/<kbd>↓</kbd> 踎低</span>
+                <span><kbd>Shift</kbd>/<kbd>J</kbd> 連按加速</span>
+              </div>
+            </div>
+          </div>
+
+          <footer class="menu-actions">
+            <button type="button" id="btn-start-camera" class="btn-primary btn-lg">
+              <i data-lucide="play"></i>
+              <span>開始體感冒險</span>
+            </button>
+            <button type="button" id="btn-start-fallback" class="btn-secondary btn-lg">
+              <i data-lucide="gamepad-2"></i>
+              <span>鍵盤／觸控直接試玩</span>
+            </button>
+          </footer>
+        </div>
+      </section>
+
+      <!-- 3. 3-Second Auto-Calibration Overlay -->
+      <section id="calibration-screen" class="overlay-screen" aria-live="assertive">
+        <div class="calibration-card">
+          <span class="pill-tag pill-sky" id="calib-badge">3 秒身高基準自動校準</span>
+          <h2 class="calib-title" id="calib-title">請企定定面向鏡頭！</h2>
+          <p class="calib-desc" id="calib-desc">
+            系統正在量度你的肩高、髖高與軀幹比例，確保高矮同學都精準感應跳起同踎低。
+          </p>
+          <div class="calib-ring-wrap">
+            <div class="calib-ring">
+              <svg class="calib-silhouette" viewBox="0 0 80 110" aria-hidden="true">
+                <circle cx="40" cy="20" r="11" />
+                <path d="M22 42 C22 35, 58 35, 58 42 L55 70 L50 102 L43 102 L40 74 L37 102 L30 102 L25 70 Z" />
+              </svg>
+              <span id="calib-countdown">3</span>
+            </div>
+          </div>
+          <div class="calib-metrics" id="calib-status-text">正在偵測全身關節…</div>
+          <div class="calib-actions">
+            <button type="button" id="btn-skip-calib" class="btn-ghost">
+              <i data-lucide="fast-forward"></i> 略過改用鍵盤／觸控
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Active In-Game HUD -->
+      <div id="game-hud" class="game-hud" aria-hidden="true">
+        <!-- Top Row: Stats | Math Question Board | Mirrored AR Preview -->
+        <div class="hud-top-row">
+          <!-- Top-Left: Score, Timer, Streak, Fever -->
+          <div class="hud-cluster hud-stats-panel">
+            <div class="stat-pill stat-time">
+              <i data-lucide="timer"></i>
+              <span id="hud-timer">90</span><small>秒</small>
+            </div>
+            <div class="stat-pill stat-score">
+              <i data-lucide="trophy"></i>
+              <span id="hud-score">0</span>
+            </div>
+            <div class="stat-pill stat-coins">
+              <i data-lucide="coins"></i>
+              <span id="hud-coins">0</span>
+            </div>
+            <div class="streak-chip" id="hud-streak-chip">
+              <canvas
+                id="hud-pixel-badge"
+                class="pixel-art hud-pixel-badge"
+                width="32"
+                height="32"
+                aria-hidden="true"
+              ></canvas>
+              <span id="hud-streak-text">連擊 ×0</span>
+            </div>
+            <div class="relay-chip hidden" id="hud-relay-chip">
+              <i data-lucide="users"></i>
+              <span id="hud-relay-text">第 1 位同學 · 0/5 題</span>
+            </div>
+          </div>
+
+          <!-- Top-Center: Giant High-Contrast Quiz Banner -->
+          <div class="hud-quiz-wrap">
+            <div id="quiz-banner" class="quiz-banner hidden" role="status" aria-live="polite">
+              <div class="quiz-kicker" id="quiz-kicker">答題衝刺帶・衝向正確光門！</div>
+              <div class="quiz-prompt" id="quiz-prompt">7 × 8 = ?</div>
+              <div class="quiz-choices">
+                <div class="choice-chip choice-blue" id="choice-0">
+                  <span class="choice-shape">▲</span>
+                  <span class="choice-val">54</span>
+                </div>
+                <div class="choice-chip choice-yellow" id="choice-1">
+                  <span class="choice-shape">●</span>
+                  <span class="choice-val">56</span>
+                </div>
+                <div class="choice-chip choice-red" id="choice-2">
+                  <span class="choice-shape">★</span>
+                  <span class="choice-val">64</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Boss Health / Charge Banner -->
+            <div id="boss-banner" class="boss-banner hidden" role="status">
+              <div class="boss-header">
+                <span class="boss-name">💤 懶惰數字獸 Boss 出現！</span>
+                <span class="boss-hint">快跑蓄力＋撞破終極乘法門擊飛佢！</span>
+              </div>
+              <div class="boss-charge-track">
+                <div class="boss-charge-fill" id="boss-charge-fill" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <!-- Transient Feedback Toast (Correct / Fever / Pre-clear notice) -->
+            <div id="hud-callout" class="hud-callout hidden" aria-live="polite"></div>
+          </div>
+
+          <!-- Top-Right: Mirrored AR Skeleton Preview + Quick Controls -->
+          <div class="hud-right-stack">
+            <div class="hud-quick-controls">
+              <button type="button" id="btn-hud-quiet" class="icon-btn" title="切換低衝擊／靜音舉手模式" aria-label="切換低衝擊靜音舉手模式">
+                <i data-lucide="hand"></i>
+              </button>
+              <button type="button" id="btn-hud-privacy" class="icon-btn active" title="切換私隱骨架濾鏡" aria-label="切換私隱骨架濾鏡">
+                <i data-lucide="eye-off"></i>
+              </button>
+              <button type="button" id="btn-hud-narrow" class="icon-btn" title="切換課室窄位模式" aria-label="切換課室窄位模式">
+                <i data-lucide="minimize-2"></i>
+              </button>
+              <button type="button" id="btn-hud-autojog" class="icon-btn" title="切換自動慢跑" aria-label="切換自動慢跑">
+                <i data-lucide="footprints"></i>
+              </button>
+              <button type="button" id="btn-hud-mute" class="icon-btn" title="靜音／開聲" aria-label="靜音或開啟音效">
+                <i data-lucide="volume-2"></i>
+              </button>
+              <button type="button" id="btn-hud-menu" class="icon-btn" title="返回主選單" aria-label="返回主選單">
+                <i data-lucide="home"></i>
+              </button>
+            </div>
+
+            <div class="ar-preview-card" id="ar-preview-card">
+              <div class="ar-header">
+                <span class="ar-dot" id="ar-status-dot"></span>
+                <span id="ar-mode-label">AR 體感骨骼</span>
+              </div>
+              <canvas id="ar-skeleton-canvas" width="240" height="160" aria-label="鏡像骨骼預覽畫面"></canvas>
+              <div class="ar-footer">
+                <span id="ar-posture-label">企定定</span>
+                <span id="ar-lane-label">中道</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Row: Motion Telemetry & Touch Controls -->
+        <div class="hud-bottom-row">
+          <div class="telemetry-card">
+            <div class="route-progress-row" aria-label="關卡進度：起點至 Boss 門至寶箱">
+              <span class="route-node" title="起點">🏁</span>
+              <div class="route-track">
+                <div class="route-fill" id="hud-route-fill" style="width: 0%"></div>
+                <span class="route-boss-pin" title="Boss 門">👾</span>
+                <span class="route-runner-dot" id="hud-route-runner" style="left: 0%"></span>
+              </div>
+              <span class="route-node" title="終點寶箱">🎁</span>
+            </div>
+            <div class="speed-gauge-row">
+              <span class="gauge-label"><i data-lucide="flame"></i> 跑速氣場</span>
+              <div class="speed-track">
+                <div class="speed-fill" id="hud-speed-fill" style="width: 30%"></div>
+              </div>
+              <span id="hud-speed-text" class="speed-val">慢跑</span>
+            </div>
+            <div class="exercise-mini-stats">
+              <span><i data-lucide="footprints"></i> <strong id="hud-steps">0</strong> 步</span>
+              <span><i data-lucide="arrow-up-circle"></i> <strong id="hud-jumps">0</strong> 跳</span>
+              <span><i data-lucide="arrow-down-circle"></i> <strong id="hud-squats">0</strong> 踎</span>
+            </div>
+          </div>
+
+          <!-- Touch / On-screen Fallback Controls -->
+          <div class="touch-controls" id="touch-controls" aria-label="觸控操作按鈕">
+            <div class="touch-lanes">
+              <button type="button" class="touch-btn" id="touch-left" aria-label="向左轉線">
+                <i data-lucide="chevron-left"></i><span>左</span>
+              </button>
+              <button type="button" class="touch-btn" id="touch-right" aria-label="向右轉線">
+                <span>右</span><i data-lucide="chevron-right"></i>
+              </button>
+            </div>
+            <div class="touch-actions">
+              <button type="button" class="touch-btn touch-jump" id="touch-jump" aria-label="跳起">
+                <i data-lucide="arrow-up"></i><span>跳起</span>
+              </button>
+              <button type="button" class="touch-btn touch-squat" id="touch-squat" aria-label="踎低">
+                <i data-lucide="arrow-down"></i><span>踎低</span>
+              </button>
+              <button type="button" class="touch-btn touch-run" id="touch-run" aria-label="原地跑加速">
+                <i data-lucide="zap"></i><span>衝刺</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5. Safety Distance Pause Overlay -->
+      <section id="safety-overlay" class="overlay-screen overlay-scrim" aria-live="assertive">
+        <div class="safety-card">
+          <div class="safety-circle-icon">
+            <i data-lucide="move-horizontal"></i>
+          </div>
+          <h2>請退後一步回到安全綠圈內</h2>
+          <p id="safety-reason">你企得太近鏡頭或偏離安全範圍，請退後少少確保全身入鏡，遊戲會自動繼續！</p>
+          <button type="button" id="btn-safety-resume" class="btn-secondary">改用鍵盤／觸控繼續</button>
+        </div>
+      </section>
+
+      <!-- 6. Wrong Answer 2.5s Visual Array Teaching Popup -->
+      <section id="teaching-overlay" class="overlay-screen overlay-scrim" aria-live="assertive">
+        <div class="teaching-card" id="teaching-card">
+          <div class="teaching-header">
+            <span class="pill-tag pill-amber">停一停・睇清楚口訣！</span>
+            <span class="teaching-countdown" id="teaching-timer">2.5s</span>
+          </div>
+          <div class="teaching-equation" id="teaching-equation">3 × 4 = 12</div>
+          <p class="teaching-explanation" id="teaching-explanation">3 行 × 每行 4 粒金幣，一共有 12 粒！</p>
+          <div class="coin-array-stage" id="coin-array-stage" aria-label="發光金幣積木方陣"></div>
+          <div class="teaching-footer">呢題已加入「溫習強化池」，陣間再挑戰一次！</div>
+        </div>
+      </section>
+
+      <!-- 7. Classroom Relay Handoff Overlay -->
+      <section id="relay-overlay" class="overlay-screen overlay-scrim" aria-live="assertive">
+        <div class="relay-card">
+          <span class="pill-tag pill-emerald"><i data-lucide="megaphone"></i> 嗶—— 課堂接力換人！</span>
+          <h2 id="relay-title">第 1 位同學完成啦！</h2>
+          <p id="relay-summary">請下一位同學企入鏡頭安全綠圈，準備進行 3 秒身高校準！</p>
+          <button type="button" id="btn-relay-next" class="btn-primary btn-lg">
+            <i data-lucide="play"></i> 下一位同學就位（3 秒校準）
+          </button>
+        </div>
+      </section>
+
+      <!-- 8. Dual-Dimension End Report Card -->
+      <section id="result-screen" class="overlay-screen overlay-scrim" aria-label="完場雙維度成績單">
+        <div class="result-card" id="result-card">
+          <header class="result-header">
+            <div class="result-badge-strip">
+              <canvas
+                id="result-pixel-crown"
+                class="pixel-art result-pixel-crown"
+                width="48"
+                height="48"
+                aria-hidden="true"
+              ></canvas>
+              <span class="pill-tag pill-sun" id="result-title-pill">陽光跑道大勝利！</span>
+            </div>
+            <h2 class="result-heading" id="result-heading">體感數學雙星章成績單</h2>
+            <p class="result-sub" id="result-sub">成功擊飛懶惰數字獸，數學頭腦同體能一樣滿分！</p>
+          </header>
+
+          <div class="result-dual-grid">
+            <!-- Star Badge 1: Math Performance -->
+            <div class="dimension-card dim-math">
+              <div class="dim-badge-head">
+                <span class="dim-icon"><i data-lucide="brain"></i></span>
+                <div>
+                  <h3>數學準確度星章</h3>
+                  <strong class="dim-rank" id="res-math-rank">乘法神射手</strong>
+                </div>
+              </div>
+              <div class="dim-kpi-row">
+                <div class="kpi-box">
+                  <span class="kpi-label">準確率</span>
+                  <strong class="kpi-val" id="res-accuracy">100%</strong>
+                </div>
+                <div class="kpi-box">
+                  <span class="kpi-label">答對／總題</span>
+                  <strong class="kpi-val" id="res-correct-ratio">0 / 0</strong>
+                </div>
+                <div class="kpi-box">
+                  <span class="kpi-label">最高連擊</span>
+                  <strong class="kpi-val" id="res-max-streak">0</strong>
+                </div>
+              </div>
+              <div class="review-box">
+                <span class="review-label">需溫習口訣：</span>
+                <div class="review-chips" id="res-review-chips">
+                  <span class="chip-ok">全部答對，超勁！</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Star Badge 2: Exercise Vitality -->
+            <div class="dimension-card dim-fitness">
+              <div class="dim-badge-head">
+                <span class="dim-icon"><i data-lucide="flame"></i></span>
+                <div>
+                  <h3>運動活力星章</h3>
+                  <strong class="dim-rank" id="res-fitness-rank">黃金衝刺健將</strong>
+                </div>
+              </div>
+              <div class="dim-kpi-row">
+                <div class="kpi-box">
+                  <span class="kpi-label">原地步數</span>
+                  <strong class="kpi-val" id="res-steps">0</strong>
+                </div>
+                <div class="kpi-box">
+                  <span class="kpi-label">跳躍次數</span>
+                  <strong class="kpi-val" id="res-jumps">0</strong>
+                </div>
+                <div class="kpi-box">
+                  <span class="kpi-label">深蹲次數</span>
+                  <strong class="kpi-val" id="res-squats">0</strong>
+                </div>
+              </div>
+              <div class="fitness-footer-row">
+                <span><i data-lucide="coins"></i> 金幣：<strong id="res-coins">0</strong></span>
+                <span><i data-lucide="trophy"></i> 總分：<strong id="res-score">0</strong></span>
+                <span><i data-lucide="route"></i> 距離：<strong id="res-distance">0m</strong></span>
+              </div>
+            </div>
+          </div>
+
+          <footer class="result-actions">
+            <button type="button" id="btn-play-again" class="btn-primary btn-lg">
+              <i data-lucide="rotate-ccw"></i> 再跑一局
+            </button>
+            <button type="button" id="btn-back-menu" class="btn-secondary btn-lg">
+              <i data-lucide="sliders-horizontal"></i> 返回主選單
+            </button>
+          </footer>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
