@@ -5,7 +5,7 @@ import type { AudioManager } from './AudioManager';
 export interface LoadedAssets {
   pixelBadgeImage: HTMLImageElement | null;
   pixelBadgeTexture: THREE.Texture | null;
-  models: Partial<Record<'player' | 'boss' | 'trees', GLTF>>;
+  models: Partial<Record<'player' | 'boss' | 'trees' | 'ruins', GLTF>>;
   poseEngineReady: boolean;
 }
 
@@ -19,7 +19,8 @@ export type PreloadProgressCallback = (percent: number, message: string) => void
 
 /**
  * Coordinates preloading of pixel badge sprites (forced NearestFilter),
- * optional GLTF/GLB models, optional SFX, and MediaPipe module verification.
+ * optional GLTF/GLB models (Mixamo player.glb, Sketchfab trees.glb / ruins.glb / boss.glb),
+ * optional SFX, and MediaPipe module verification.
  */
 export class Preloader {
   private readonly gltfLoader = new GLTFLoader();
@@ -52,10 +53,10 @@ export class Preloader {
       assets.pixelBadgeTexture = tex;
     }
 
-    onProgress(58, '檢查外部 3D 模型並準備精緻程序化角色…');
+    onProgress(58, '檢查外部 GLB 模型並建構精緻陽光峽谷 3D 資產…');
     const modelEntries = Object.entries(manifest.models ?? {});
     for (const [key, url] of modelEntries) {
-      if (key === 'player' || key === 'boss' || key === 'trees') {
+      if (key === 'player' || key === 'boss' || key === 'trees' || key === 'ruins') {
         const loaded = await this.tryLoadGLTF(url);
         if (loaded) {
           assets.models[key] = loaded;

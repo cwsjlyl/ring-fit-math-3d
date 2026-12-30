@@ -58,7 +58,9 @@
 
 - **中英圓體字型**：[Google Fonts — M PLUS Rounded 1c](https://fonts.google.com/specimen/M+PLUS+Rounded+1c) 及 [Noto Sans TC](https://fonts.google.com/specimen/Noto+Sans+TC)（SIL Open Font License）
 - **音效系統**：內建 100% 免授權 Web Audio API 運動音效合成器；亦支援放入下載自 [Casper 免費音效庫](https://www.casper.tw/sound-effects/zh-tw/) 或 [Kenney CC0 Audio](https://kenney.nl/assets) 的 `.mp3`/`.ogg` 音效至 `public/assets/sfx/` 並於 `public/assets/manifest.json` 登記。
-- **3D 模型與貼圖**：內建程序化運動員主角、懶惰數字獸 Boss、陽光峽谷場景及像素連擊徽章貼圖（`public/assets/textures/pixel-badges.png`）；亦可自行匯出 Blender `.glb` 或搭配 [Poly Haven CC0](https://polyhaven.com/) 貼圖放進 `public/assets/models/` 並於 `public/assets/manifest.json` 登記。
+- **3D 模型、高質感程序化場景與 GLB 熱插拔**：
+  - 內建高質感程序化 3D 資產：有機微彎樹根樹幹＋程式化樹皮凹凸貼圖、秋橘／珊瑚紅／陽光翠綠多層膨鬆漸層樹冠、開花灌木、附藤蔓木架與飄動橙旗的古石瞭望塔、頂部懸浮白光能量環的古石燈柱、斜角木箱、苔蘚稜角巨岩、白沫碧藍峽谷河＋遠景動畫瀑布，以及穿白背心與橙紋炭灰運動褲、具備多關節骨架動畫與火焰馬尾拖尾的運動員主角！
+  - 亦支援直接將 **Mixamo** 跑步角色（`player.glb`）或 **Sketchfab** Low-Poly 風景／Boss（`ruins.glb`、`boss.glb`）放進 `public/assets/models/` 並於 `public/assets/manifest.json` 登記，詳見 [`public/assets/models/README.md`](public/assets/models/README.md)。
 - 所有角色、音效與名稱均為原創致敬設計，不含任何任天堂商標或付費素材。
 
 ---

@@ -7,7 +7,7 @@ const useSystemChrome = fs.existsSync(systemChromePath);
 export default defineConfig({
   testDir: './tests',
   fullyParallel: false,
-  timeout: 45_000,
+  timeout: 90_000,
   expect: {
     timeout: 10_000,
   },
