@@ -11,9 +11,14 @@ import { PlayerAvatar } from './PlayerAvatar';
 import { createProceduralTextures, type ProceduralTextureBundle } from './ProceduralTextures';
 import {
   createFloweringBushGeometry,
+  createHorizonMountainRingGeometry,
   createJaggedBoulderGeometry,
-  createOrganicTrunkGeometry,
+  createMergedStylizedTreeGeometry,
+  createMergedWatchtowerGeometry,
+  createMultiBladeGrassTuftGeometry,
   createPuffyCanopyGeometry,
+  createShadedCloudPuffGeometry,
+  createWildflowerClumpGeometry,
 } from './EnvironmentProps';
 
 export const LANE_X: readonly [number, number, number] = [-2.5, 0, 2.5];
@@ -140,10 +145,11 @@ export interface SceneCallbacks {
 
 const TRACK_LENGTH = 176;
 const COIN_POOL_SIZE = 72;
-const GRASS_MAX_COUNT = 1100;
+const GRASS_MAX_COUNT = 3600;
+const WILDFLOWER_MAX_COUNT = 520;
 const BUSH_COUNT = 64;
 const BOULDER_COUNT = 26;
-const CLOUD_PUFF_COUNT = 36;
+const CLOUD_PUFF_COUNT = 48;
 
 const WORLD_PALETTES: Record<
   WorldThemeId,
@@ -163,14 +169,14 @@ const WORLD_PALETTES: Record<
   }
 > = {
   canyon: {
-    skyTop: 0x168aad,
-    skyMid: 0x73d4ff,
-    skyHorizon: 0xfff1cc,
-    fog: 0xbce6ff,
-    fogDensity: 0.0082,
-    meadow: 0x52b644,
-    grassBase: 0x15803d,
-    grassTip: 0xbef264,
+    skyTop: 0x1589c9,
+    skyMid: 0x6fd4ff,
+    skyHorizon: 0xfff3d1,
+    fog: 0xc4e5ff,
+    fogDensity: 0.0068,
+    meadow: 0xffffff,
+    grassBase: 0x14833b,
+    grassTip: 0xc8f666,
     sun: 0xfff1cc,
     riverDeep: 0x0284c7,
     riverMid: 0x22d3ee,
@@ -395,36 +401,6 @@ function createGlowSpriteTexture(innerRgba: string, midRgba: string): THREE.Canv
   return tex;
 }
 
-function createCurvedGrassBladeGeometry(): THREE.BufferGeometry {
-  // 5-segment tapered curved blade (8 triangles per blade, ultra-lightweight!)
-  const segments = 4;
-  const baseWidth = 0.14;
-  const bladeHeight = 0.62;
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  for (let i = 0; i <= segments; i++) {
-    const t = i / segments;
-    const w = baseWidth * (1 - t * 0.88) * 0.5;
-    const y = t * bladeHeight;
-    const bendZ = t * t * 0.22;
-    positions.push(-w, y, bendZ, w, y, bendZ);
-    uvs.push(0, t, 1, t);
-  }
-  for (let i = 0; i < segments; i++) {
-    const row = i * 2;
-    indices.push(row, row + 1, row + 2);
-    indices.push(row + 1, row + 3, row + 2);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
 export class RingFitScene {
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
@@ -456,10 +432,10 @@ export class RingFitScene {
     uTime: { value: 0 },
     uScrollZ: { value: 0 },
     uTrackLen: { value: TRACK_LENGTH },
-    uBaseColor: { value: new THREE.Color(0x15803d) },
-    uTipColor: { value: new THREE.Color(0xbef264) },
-    uFogColor: { value: new THREE.Color(0xbce6ff) },
-    uFogDensity: { value: 0.0082 },
+    uBaseColor: { value: new THREE.Color(0x14833b) },
+    uTipColor: { value: new THREE.Color(0xc8f666) },
+    uFogColor: { value: new THREE.Color(0xc4e5ff) },
+    uFogDensity: { value: 0.0068 },
   };
 
   private meadowMat!: THREE.MeshStandardMaterial;
@@ -471,6 +447,7 @@ export class RingFitScene {
   private readonly cloudSlots: CloudPuffSlot[] = [];
 
   private grassInst!: THREE.InstancedMesh;
+  private wildflowerInst!: THREE.InstancedMesh;
 
   private floatingIslandInst!: THREE.InstancedMesh;
   private readonly floatingIslandSlots = [
@@ -480,9 +457,7 @@ export class RingFitScene {
     { x: 14, baseY: 20, z: -72, s: 0.82, phase: 4.2, rot: 2.4 },
   ];
 
-  // Stylized Procedural Coral Trees (1 single draw call!) + Real CC0 Kenney GLB Instanced Scenery + Animated Parrot
-  private readonly coralTreeInst: THREE.InstancedMesh;
-  private readonly treeSlots: ScenerySlot[] = [];
+  // Instanced Roadside Foliage & Rocks
   private readonly bushInst: THREE.InstancedMesh;
   private readonly bushPositions: Array<{ x: number; z: number; scale: number; rot: number }> = [];
   private readonly boulderInst: THREE.InstancedMesh;
@@ -590,7 +565,7 @@ export class RingFitScene {
     this.textures = createProceduralTextures();
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0xbce6ff, 0.0082);
+    this.scene.fog = new THREE.FogExp2(0xc4e5ff, 0.0068);
 
     this.camera = new THREE.PerspectiveCamera(
       59,
@@ -624,12 +599,13 @@ export class RingFitScene {
     // 1. Sky Dome, Sun, Instanced Clouds (1 Draw Call!) & Tight Player-Following Shadow Frustum
     this.buildSkyAndLighting();
 
-    // 2. Canyon Terrain, Animated River, Merged Waterfall, Continuous UV-Scrolling Track & Instanced Grass Shader
+    // 2. Canyon Terrain, Animated River, Merged Waterfall, Continuous PBR Track, Horizon Mountains, Grass & Wildflowers
     this.buildCanyonAndTrack();
     this.grassInst = this.buildStylizedInstancedGrass();
+    this.wildflowerInst = this.buildWildflowerClumps();
 
-    // 3. InstancedMesh Stylized Coral Trees (1 draw call!) + Real CC0 Kenney Trees & Props + Animated Parrot
-    this.coralTreeInst = this.buildStylizedInstancedTrees(assets);
+    // 3. 3-Palette Puffy Stylized Trees + Watchtowers + CC0 Architecture & Animated Parrot
+    this.buildStylizedInstancedTrees();
     this.bushInst = this.buildFloweringBushes();
     this.boulderInst = this.buildJaggedBoulders();
     this.buildRealGltfSceneryAndLandmarks(assets);
@@ -853,6 +829,7 @@ export class RingFitScene {
       this.renderer.shadowMap.enabled = true;
       this.sunLight.castShadow = true;
       this.grassInst.count = GRASS_MAX_COUNT;
+      this.wildflowerInst.count = WILDFLOWER_MAX_COUNT;
       this.player.setGlowHaloVisible(true);
       for (const s of this.glowSprites) s.visible = true;
     } else if (quality === 'balanced') {
@@ -860,6 +837,7 @@ export class RingFitScene {
       this.renderer.shadowMap.enabled = true;
       this.sunLight.castShadow = true;
       this.grassInst.count = Math.floor(GRASS_MAX_COUNT * 0.5);
+      this.wildflowerInst.count = Math.floor(WILDFLOWER_MAX_COUNT * 0.5);
       this.player.setGlowHaloVisible(true);
       for (const s of this.glowSprites) s.visible = true;
     } else {
@@ -867,7 +845,8 @@ export class RingFitScene {
       this.renderer.setPixelRatio(1);
       this.renderer.shadowMap.enabled = false;
       this.sunLight.castShadow = false;
-      this.grassInst.count = 160;
+      this.grassInst.count = 600;
+      this.wildflowerInst.count = 80;
       this.player.setGlowHaloVisible(false);
       for (const s of this.glowSprites) s.visible = false;
     }
@@ -1207,9 +1186,13 @@ export class RingFitScene {
     if (clampedIntensity > 0.25 && !this.player.isJumping()) {
       this.dustTimer -= dt;
       if (this.dustTimer <= 0) {
-        this.dustTimer = Math.max(0.07, 0.22 - clampedIntensity * 0.12);
-        this.scratchVec.set(pPos.x, 0.1, pPos.z + 0.3);
+        this.dustTimer = Math.max(0.07, 0.21 - clampedIntensity * 0.12);
+        this.scratchVec.set(pPos.x, 0.1, pPos.z + 0.32);
         this.juice.spawnDust(this.scratchVec);
+        if (clampedIntensity > 0.45 && Math.random() < 0.42) {
+          this.scratchVec.set(pPos.x + (Math.random() - 0.5) * 1.6, 0.35, pPos.z + 0.15);
+          this.juice.spawnLeafFlutter(this.scratchVec);
+        }
       }
     }
     if (clampedIntensity > 0.8) {
@@ -1412,55 +1395,63 @@ export class RingFitScene {
     );
     this.scene.add(new THREE.Mesh(skyGeo, skyMat));
 
-    // Instanced Fluffy Clouds (36 puffs in 1 single draw call — was 36 draw calls!)
+    // Hand-painted Vertex-Shaded Fluffy Cumulus Clouds (48 puffs in 1 single draw call!)
     const cloudMat = this.track(
       new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        roughness: 0.9,
-        emissive: 0xfff6dd,
-        emissiveIntensity: 0.16,
+        vertexColors: true,
+        roughness: 0.92,
+        metalness: 0.0,
+        emissive: 0xfff8e6,
+        emissiveIntensity: 0.14,
       }),
     );
-    const puffGeo = this.track(new THREE.DodecahedronGeometry(2.4, 1));
+    const puffGeo = this.track(createShadedCloudPuffGeometry());
     this.cloudInst = new THREE.InstancedMesh(puffGeo, cloudMat, CLOUD_PUFF_COUNT);
     this.cloudInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    for (let i = 0; i < 12; i++) {
-      const cx = (Math.random() - 0.5) * 95;
-      const cy = 22 + Math.random() * 14;
-      const cz = -15 - i * 13;
+    for (let i = 0; i < 16; i++) {
+      const cx = (Math.random() - 0.5) * 115;
+      const cy = 22 + Math.random() * 15;
+      const cz = -12 - i * 10;
+      const s = 0.95 + (i % 3) * 0.26;
       for (let p = 0; p < 3; p++) {
         this.cloudSlots.push({
-          x: cx + (p - 1) * 2.3,
-          y: cy + (p === 1 ? 0.7 : 0),
-          z: cz + (p % 2) * 0.7,
-          sx: 1.2,
-          sy: 0.65,
-          sz: 0.9,
+          x: cx + (p - 1) * 2.4 * s,
+          y: cy + (p === 1 ? 0.85 * s : 0),
+          z: cz + (p % 2) * 0.7 * s,
+          sx: (p === 1 ? 1.35 : 1.1) * s,
+          sy: (p === 1 ? 0.78 : 0.62) * s,
+          sz: 0.92 * s,
         });
       }
     }
     this.syncCloudInstances();
     this.scene.add(this.cloudInst);
 
-    // Vivid Sky-Blue / Moss-Green HemisphereLight + Warm Golden Sun DirectionalLight
-    const hemi = new THREE.HemisphereLight(0xaee6ff, 0x4b9e3e, 1.05);
+    // Console-Grade Nintendo Lighting:
+    // 1. Cool sky-blue / lush bounce-green HemisphereLight so shadows have a clean teal-blue tint (zero black mud!)
+    const hemi = new THREE.HemisphereLight(0x9ce2ff, 0x3f8f47, 1.16);
     this.scene.add(hemi);
 
+    // 2. Warm golden Sun DirectionalLight w/ tight moving ±18 PCFSoftShadowMap frustum
     this.scene.add(this.sunTarget);
-    this.sunLight = new THREE.DirectionalLight(0xfff1cc, 2.25);
+    this.sunLight = new THREE.DirectionalLight(0xfff1cc, 2.35);
     this.sunLight.position.set(16, 28, 12);
     this.sunLight.target = this.sunTarget;
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 4;
     this.sunLight.shadow.camera.far = 76;
-    // Tight moving ±18 Shadow Frustum attached to player (crisp shadows, low GPU cost!)
     this.sunLight.shadow.camera.left = -18;
     this.sunLight.shadow.camera.right = 18;
     this.sunLight.shadow.camera.top = 18;
     this.sunLight.shadow.camera.bottom = -18;
     this.sunLight.shadow.bias = -0.0005;
     this.scene.add(this.sunLight);
+
+    // 3. Soft warm golden Rim Backlight (no shadow pass = 0 draw calls!) so matte foliage & hero catch luminous edges
+    const rimLight = new THREE.DirectionalLight(0xffe6b8, 0.56);
+    rimLight.position.set(-24, 15, -26);
+    this.scene.add(rimLight);
   }
 
   private syncCloudInstances(): void {
@@ -1476,12 +1467,35 @@ export class RingFitScene {
   }
 
   private buildCanyonAndTrack(): void {
-    this.meadowMat = this.track(new THREE.MeshStandardMaterial({ color: 0x52b644, roughness: 0.92 }));
-    const meadow = new THREE.Mesh(this.track(new THREE.PlaneGeometry(260, 270)), this.meadowMat);
+    this.meadowMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: this.textures.meadowColor,
+        bumpMap: this.textures.meadowBump,
+        bumpScale: 0.045,
+        roughnessMap: this.textures.meadowRoughness,
+        roughness: 0.88,
+        metalness: 0.04,
+      }),
+    );
+    const meadow = new THREE.Mesh(this.track(new THREE.PlaneGeometry(290, 290)), this.meadowMat);
     meadow.rotation.x = -Math.PI * 0.5;
     meadow.position.set(0, -0.15, -78);
     meadow.receiveShadow = true;
     this.scene.add(meadow);
+
+    // Grand Sweeping Horizon Mountain & Canyon Mesa Ring (1 draw call, melts into pale cyan-lavender FogExp2!)
+    const horizonGeo = this.track(createHorizonMountainRingGeometry());
+    const horizonMat = this.track(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.92,
+        metalness: 0.02,
+        flatShading: true,
+      }),
+    );
+    const horizonMountains = new THREE.Mesh(horizonGeo, horizonMat);
+    this.scene.add(horizonMountains);
 
     const riverMat = this.track(
       new THREE.ShaderMaterial({
@@ -1566,14 +1580,18 @@ export class RingFitScene {
     wfGroup.add(wfCurtain);
     this.scene.add(wfGroup);
 
-    // Consolidated UV-Scrolling Dirt Trail + Carved Stone Curbs + Instanced Stripes & Chevrons (5 draw calls total — was 66!)
+    // Consolidated UV-Scrolling PBR Dirt Trail + Carved Stone Curbs (2 draw calls total!)
     this.textures.trailColor.repeat.set(1, 16);
+    this.textures.trailBump.repeat.set(1, 16);
+    this.textures.trailRoughness.repeat.set(1, 16);
     const roadMat = this.track(
       new THREE.MeshStandardMaterial({
         map: this.textures.trailColor,
-        bumpMap: this.textures.stoneBump,
-        bumpScale: 0.035,
-        roughness: 0.82,
+        bumpMap: this.textures.trailBump,
+        bumpScale: 0.055,
+        roughnessMap: this.textures.trailRoughness,
+        roughness: 0.86,
+        metalness: 0.04,
       }),
     );
     const roadMesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(8.6, TRACK_LENGTH)), roadMat);
@@ -1584,12 +1602,15 @@ export class RingFitScene {
 
     this.textures.stoneColor.repeat.set(1, 22);
     this.textures.stoneBump.repeat.set(1, 22);
+    this.textures.stoneRoughness.repeat.set(1, 22);
     const curbMat = this.track(
       new THREE.MeshStandardMaterial({
         map: this.textures.stoneColor,
         bumpMap: this.textures.stoneBump,
-        bumpScale: 0.08,
+        bumpScale: 0.09,
+        roughnessMap: this.textures.stoneRoughness,
         roughness: 0.86,
+        metalness: 0.05,
       }),
     );
     const leftCurb = new THREE.BoxGeometry(0.58, 0.36, TRACK_LENGTH);
@@ -1637,10 +1658,11 @@ export class RingFitScene {
   }
 
   /**
-   * Zero-Lag Stylized Grass Blade Shader (1 InstancedMesh Draw Call, 100% GPU Wind + Scrolling!)
+   * Zero-Lag Lush Multi-Blade Grass Tuft Shader (3,600 tufts = 10,800 curved blades in 1 Draw Call,
+   * 100% GPU Wind Wave + Infinite Treadmill Scrolling + FogExp2!).
    */
   private buildStylizedInstancedGrass(): THREE.InstancedMesh {
-    const bladeGeo = this.track(createCurvedGrassBladeGeometry());
+    const tuftGeo = this.track(createMultiBladeGrassTuftGeometry());
     const grassMat = this.track(
       new THREE.ShaderMaterial({
         side: THREE.DoubleSide,
@@ -1650,19 +1672,19 @@ export class RingFitScene {
           uniform float uScrollZ;
           uniform float uTrackLen;
           varying float vHeight;
+          varying float vPhase;
           varying float vFogDepth;
 
           void main() {
             vHeight = uv.y;
-            // Instance origin extracted from instanceMatrix column 3
+            vPhase = uv.x;
             vec3 instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
-            // Infinite treadmill Z wrap on GPU (0 CPU uploads per frame!)
             float wrappedZ = mod(instOrigin.z + uScrollZ + uTrackLen - 18.0, uTrackLen) - (uTrackLen - 18.0);
             float deltaZ = wrappedZ - instOrigin.z;
 
             vec3 localPos = position;
-            float sway = sin(uTime * 3.1 + instOrigin.x * 0.45 + wrappedZ * 0.16) * 0.22 * (uv.y * uv.y);
-            float gust = cos(uTime * 1.9 + wrappedZ * 0.08) * 0.09 * (uv.y * uv.y);
+            float sway = sin(uTime * 3.0 + instOrigin.x * 0.42 + wrappedZ * 0.16 + vPhase * 4.5) * 0.24 * (uv.y * uv.y);
+            float gust = cos(uTime * 1.85 + wrappedZ * 0.09 + vPhase * 2.0) * 0.11 * (uv.y * uv.y);
             localPos.x += sway;
             localPos.z += gust;
 
@@ -1680,10 +1702,13 @@ export class RingFitScene {
           uniform vec3 uFogColor;
           uniform float uFogDensity;
           varying float vHeight;
+          varying float vPhase;
           varying float vFogDepth;
 
           void main() {
-            vec3 col = mix(uBaseColor, uTipColor, smoothstep(0.05, 0.96, vHeight));
+            vec3 col = mix(uBaseColor, uTipColor, smoothstep(0.06, 0.94, vHeight));
+            // Subtle warm golden sunlight rim glaze on upper curved tips
+            col += vec3(0.18, 0.16, 0.04) * smoothstep(0.68, 1.0, vHeight) * (0.7 + 0.3 * vPhase);
             float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
             col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
             gl_FragColor = vec4(col, 1.0);
@@ -1692,24 +1717,29 @@ export class RingFitScene {
       }),
     );
 
-    const inst = new THREE.InstancedMesh(bladeGeo, grassMat, GRASS_MAX_COUNT);
+    const inst = new THREE.InstancedMesh(tuftGeo, grassMat, GRASS_MAX_COUNT);
     inst.frustumCulled = false;
 
     for (let i = 0; i < GRASS_MAX_COUNT; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      // Left meadow & right riverbank strip (avoiding water channel at x=11..24)
+      // Concentrate lush grass tufts along both track shoulders + wider sunlit meadow (avoiding river channel x=11..24)
+      const nearShoulder = i % 3 === 0;
       const x =
         side < 0
-          ? -5.1 - Math.random() * 14.5
-          : Math.random() < 0.72
-            ? 5.1 + Math.random() * 5.2
-            : 24.5 + Math.random() * 8.0;
+          ? nearShoulder
+            ? -4.85 - Math.random() * 4.2
+            : -8.6 - Math.random() * 14.0
+          : nearShoulder
+            ? 4.85 + Math.random() * 3.8
+            : Math.random() < 0.62
+              ? 8.2 + Math.random() * 2.5
+              : 24.4 + Math.random() * 10.0;
       const z = 18 - Math.random() * TRACK_LENGTH;
-      const scaleY = 0.75 + Math.random() * 0.95;
-      const scaleX = 0.85 + Math.random() * 0.55;
+      const scaleY = nearShoulder ? 0.65 + Math.random() * 0.65 : 0.85 + Math.random() * 0.95;
+      const scaleX = 0.85 + Math.random() * 0.65;
       this.dummy.position.set(x, -0.14, z);
       this.dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
-      this.dummy.scale.set(scaleX, scaleY, 1);
+      this.dummy.scale.set(scaleX, scaleY, scaleX);
       this.dummy.updateMatrix();
       inst.setMatrixAt(i, this.dummy.matrix);
     }
@@ -1718,75 +1748,126 @@ export class RingFitScene {
     return inst;
   }
 
-  private buildStylizedInstancedTrees(assets: LoadedAssets): THREE.InstancedMesh {
-    // Combine organic bark trunk + warm coral gradient canopy into 1 single InstancedMesh (1 draw call instead of 4!)
-    // alongside the 32 real CC0 Kenney green & autumn .glb trees!
-    const hasGlbTrees = Boolean(assets.models.treeDetailed && assets.models.treeFall);
-    const procTreeCount = hasGlbTrees ? 20 : 44;
+  /**
+   * 520 Cheerful White & Sunny-Yellow Wildflower Clumps (1 Draw Call, 100% GPU Wind + Scrolling!)
+   */
+  private buildWildflowerClumps(): THREE.InstancedMesh {
+    const geo = this.track(createWildflowerClumpGeometry());
+    const mat = this.track(
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: this.grassUniforms.uTime,
+          uScrollZ: this.grassUniforms.uScrollZ,
+          uTrackLen: this.grassUniforms.uTrackLen,
+          uFogColor: this.grassUniforms.uFogColor,
+          uFogDensity: this.grassUniforms.uFogDensity,
+        },
+        vertexShader: `
+          attribute vec3 color;
+          uniform float uTime;
+          uniform float uScrollZ;
+          uniform float uTrackLen;
+          varying vec3 vColor;
+          varying float vFogDepth;
 
-    const trunkRaw = createOrganicTrunkGeometry();
-    const trunkNonIdx = trunkRaw.index ? trunkRaw.toNonIndexed() : trunkRaw;
-    if (trunkNonIdx.attributes.uv) trunkNonIdx.deleteAttribute('uv');
-    if (!trunkNonIdx.attributes.normal) trunkNonIdx.computeVertexNormals();
-    const tvCount = trunkNonIdx.attributes.position.count;
-    const tCols = new Float32Array(tvCount * 3);
-    const barkCol = new THREE.Color(0x6e472b);
-    for (let i = 0; i < tvCount; i++) {
-      tCols[i * 3] = barkCol.r;
-      tCols[i * 3 + 1] = barkCol.g;
-      tCols[i * 3 + 2] = barkCol.b;
-    }
-    trunkNonIdx.setAttribute('color', new THREE.BufferAttribute(tCols, 3));
+          void main() {
+            vColor = color;
+            vec3 instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+            float wrappedZ = mod(instOrigin.z + uScrollZ + uTrackLen - 18.0, uTrackLen) - (uTrackLen - 18.0);
+            float deltaZ = wrappedZ - instOrigin.z;
 
-    const canopyRaw = createPuffyCanopyGeometry('coral');
-    const canopyNonIdx = canopyRaw.index ? canopyRaw.toNonIndexed() : canopyRaw;
-    if (canopyNonIdx.attributes.uv) canopyNonIdx.deleteAttribute('uv');
-    if (!canopyNonIdx.attributes.normal) canopyNonIdx.computeVertexNormals();
+            vec3 localPos = position;
+            float sway = sin(uTime * 2.8 + instOrigin.x * 0.5 + wrappedZ * 0.2) * 0.14 * clamp(localPos.y * 2.0, 0.0, 1.0);
+            localPos.x += sway;
 
-    const mergedTreeGeo = this.track(mergeGeometries([trunkNonIdx, canopyNonIdx], false)!);
-    trunkNonIdx.dispose();
-    canopyNonIdx.dispose();
+            vec4 worldPos = instanceMatrix * vec4(localPos, 1.0);
+            worldPos.z += deltaZ;
 
-    const treeMat = this.track(
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.78,
-        metalness: 0.02,
+            vec4 mvPosition = viewMatrix * worldPos;
+            vFogDepth = -mvPosition.z;
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uFogColor;
+          uniform float uFogDensity;
+          varying vec3 vColor;
+          varying float vFogDepth;
+
+          void main() {
+            // Convert linear vertex color subtly brighter for crisp sunlit Nintendo petals
+            vec3 col = pow(vColor, vec3(0.88)) * 1.08;
+            float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
+            col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
       }),
     );
 
-    for (let i = 0; i < procTreeCount; i++) {
+    const inst = new THREE.InstancedMesh(geo, mat, WILDFLOWER_MAX_COUNT);
+    inst.frustumCulled = false;
+
+    for (let i = 0; i < WILDFLOWER_MAX_COUNT; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      const isDistant = i % 4 === 0;
-      const x = isDistant
-        ? side < 0
-          ? -19 - Math.random() * 12
-          : 26 + Math.random() * 11
-        : side < 0
-          ? -8.2 - Math.random() * 7.0
-          : 7.4 + Math.random() * 2.4;
-      const z = 14 - (i / procTreeCount) * TRACK_LENGTH + (Math.random() - 0.5) * 4.0;
-      const scale = isDistant ? 1.25 + Math.random() * 0.55 : 0.85 + Math.random() * 0.45;
-      this.treeSlots.push({ x, y: -0.08, z, scale, rotY: Math.random() * Math.PI * 2 });
-    }
-
-    const inst = new THREE.InstancedMesh(mergedTreeGeo, treeMat, procTreeCount);
-    inst.receiveShadow = true;
-    this.scene.add(inst);
-    this.syncStylizedTreeInstances(inst);
-    return inst;
-  }
-
-  private syncStylizedTreeInstances(inst: THREE.InstancedMesh): void {
-    for (let i = 0; i < this.treeSlots.length; i++) {
-      const t = this.treeSlots[i];
-      this.dummy.position.set(t.x, t.y, t.z);
-      this.dummy.rotation.set(0, t.rotY, 0);
-      this.dummy.scale.setScalar(t.scale);
+      const x =
+        side < 0
+          ? -5.1 - Math.random() * 14.0
+          : Math.random() < 0.78
+            ? 5.1 + Math.random() * 5.2
+            : 24.5 + Math.random() * 7.5;
+      const z = 18 - Math.random() * TRACK_LENGTH;
+      const s = 0.8 + Math.random() * 0.6;
+      this.dummy.position.set(x, -0.14, z);
+      this.dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
+      this.dummy.scale.setScalar(s);
       this.dummy.updateMatrix();
       inst.setMatrixAt(i, this.dummy.matrix);
     }
     inst.instanceMatrix.needsUpdate = true;
+    this.scene.add(inst);
+    return inst;
+  }
+
+  /**
+   * 54 Lush Multi-Cluster Puffy Stylized Ring Fit Trees across 3 vibrant sunlit palettes
+   * (Emerald-Lime, Autumn-Orange, Vibrant-Coral) — 1 single InstancedMesh Draw Call per palette (3 total)!
+   */
+  private buildStylizedInstancedTrees(): void {
+    const palettes = ['lime', 'autumn', 'coral'] as const;
+    const perPalette = 18;
+    const sharedMat = this.track(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.84,
+        metalness: 0.04,
+      }),
+    );
+
+    palettes.forEach((pal, pIdx) => {
+      const geo = this.track(createMergedStylizedTreeGeometry(pal));
+      const inst = new THREE.InstancedMesh(geo, sharedMat, perPalette);
+      inst.receiveShadow = true;
+
+      const slots: ScenerySlot[] = [];
+      for (let i = 0; i < perPalette; i++) {
+        const globalIdx = i * 3 + pIdx;
+        const side = globalIdx % 2 === 0 ? -1 : 1;
+        const isDistant = globalIdx % 4 === 0;
+        const x = isDistant
+          ? side < 0
+            ? -18.5 - Math.random() * 13.0
+            : 26.0 + Math.random() * 12.0
+          : side < 0
+            ? -7.8 - Math.random() * 8.2
+            : 7.3 + Math.random() * 2.8;
+        const z = 14 - (globalIdx / (perPalette * 3)) * TRACK_LENGTH + (Math.random() - 0.5) * 3.2;
+        const scale = isDistant ? 1.28 + Math.random() * 0.58 : 0.88 + Math.random() * 0.46;
+        slots.push({ x, y: -0.1, z, scale, rotY: Math.random() * Math.PI * 2 });
+      }
+      this.scene.add(inst);
+      this.glbInstancedLayers.push({ mesh: inst, slots });
+    });
   }
 
   private buildFloweringBushes(): THREE.InstancedMesh {
@@ -1867,7 +1948,8 @@ export class RingFitScene {
   }
 
   /**
-   * Mounts all 8 downloaded free CC0 .glb models (Kenney Nature/Castle/Platformer + Three.js Parrot)
+   * Mounts grand ancient watchtower landmarks + CC0 .glb architectural & wildlife props
+   * (ruins arches, ring statues, camp tents, crates, treasure chests, and animated soaring parrot)
    * consolidated into single-draw-call InstancedMeshes!
    */
   private buildRealGltfSceneryAndLandmarks(assets: LoadedAssets): void {
@@ -1877,44 +1959,33 @@ export class RingFitScene {
       this.glbInstancedLayers.push({ mesh, slots });
     };
 
-    // 1. CC0 Kenney Detailed Green Trees (18 trees = 1 draw call!)
-    const greenTreeSlots: ScenerySlot[] = [];
-    for (let i = 0; i < 18; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const x = side < 0 ? -7.8 - Math.random() * 10.5 : 7.2 + Math.random() * 3.0;
-      greenTreeSlots.push({
-        x,
-        y: -0.1,
-        z: 10 - (i / 18) * TRACK_LENGTH,
-        scale: 0.9 + Math.random() * 0.45,
-        rotY: Math.random() * Math.PI * 2,
-      });
-    }
-    registerLayer(buildInstancedGltfAsset(assets.models.treeDetailed, 18, 6.2, this.disposables), greenTreeSlots);
-
-    // 2. CC0 Kenney Detailed Autumn Trees (14 trees = 1 draw call!)
-    const fallTreeSlots: ScenerySlot[] = [];
-    for (let i = 0; i < 14; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const x = side < 0 ? -10.5 - Math.random() * 10 : 25.5 + Math.random() * 8.5;
-      fallTreeSlots.push({
-        x,
-        y: -0.1,
-        z: 6 - (i / 14) * TRACK_LENGTH,
-        scale: 0.95 + Math.random() * 0.5,
-        rotY: Math.random() * Math.PI * 2,
-      });
-    }
-    registerLayer(buildInstancedGltfAsset(assets.models.treeFall, 14, 6.5, this.disposables), fallTreeSlots);
-
-    // 3. CC0 Kenney Ancient Stone Ruin Arches (4 towers/arches = 1 draw call!)
-    const ruinsSlots: ScenerySlot[] = [
-      { x: -12.6, y: -0.1, z: -26, scale: 1.05, rotY: 0.45 },
-      { x: -13.8, y: -0.1, z: -78, scale: 1.12, rotY: 0.28 },
-      { x: 26.2, y: -0.1, z: -54, scale: 1.08, rotY: -0.58 },
-      { x: -12.9, y: -0.1, z: -134, scale: 1.05, rotY: 0.52 },
+    // 1. Towering Ancient Stone & Wood Watchtowers w/ ivy & orange pennants (4 grand landmarks = 1 draw call!)
+    const watchtowerGeo = this.track(createMergedWatchtowerGeometry());
+    const watchtowerMat = this.track(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.86,
+        metalness: 0.04,
+      }),
+    );
+    const watchtowerInst = new THREE.InstancedMesh(watchtowerGeo, watchtowerMat, 4);
+    watchtowerInst.receiveShadow = true;
+    const watchtowerSlots: ScenerySlot[] = [
+      { x: -16.8, y: -0.15, z: -48, scale: 1.15, rotY: 0.55 },
+      { x: 28.5, y: -0.15, z: -86, scale: 1.25, rotY: -0.7 },
+      { x: -17.5, y: -0.15, z: -124, scale: 1.1, rotY: 0.42 },
+      { x: 27.8, y: -0.15, z: -158, scale: 1.2, rotY: -0.52 },
     ];
-    registerLayer(buildInstancedGltfAsset(assets.models.ruinsArch, 4, 8.8, this.disposables), ruinsSlots);
+    registerLayer(watchtowerInst, watchtowerSlots);
+
+    // 2. CC0 Kenney Ancient Stone Ruin Arches (4 tall arches = 1 draw call!)
+    const ruinsSlots: ScenerySlot[] = [
+      { x: -12.8, y: -0.1, z: -26, scale: 1.12, rotY: 0.45 },
+      { x: -13.8, y: -0.1, z: -78, scale: 1.16, rotY: 0.28 },
+      { x: 25.8, y: -0.1, z: -54, scale: 1.12, rotY: -0.58 },
+      { x: -12.9, y: -0.1, z: -136, scale: 1.08, rotY: 0.52 },
+    ];
+    registerLayer(buildInstancedGltfAsset(assets.models.ruinsArch, 4, 9.2, this.disposables), ruinsSlots);
 
     // 4. CC0 Kenney Ring Landmark Statues (6 roadside pillars = 1 draw call!) + Floating Glowing Rings (1 draw call!)
     const statueSlots: ScenerySlot[] = [];
@@ -2280,15 +2351,26 @@ export class RingFitScene {
   private scrollEnvironment(dt: number, worldSpeed: number, comboStreak = 0): void {
     const dz = worldSpeed * dt;
 
-    // 1. Scroll road & curb UVs smoothly (0 geometry movement, 0 draw-call overhead!)
-    this.textures.trailColor.offset.y = (this.textures.trailColor.offset.y + (dz / TRACK_LENGTH) * 16) % 1;
-    this.textures.stoneColor.offset.y = (this.textures.stoneColor.offset.y + (dz / TRACK_LENGTH) * 22) % 1;
-    this.textures.stoneBump.offset.y = this.textures.stoneColor.offset.y;
+    // 1. Scroll road, curb & dappled meadow PBR UVs smoothly (0 geometry movement, 0 draw-call overhead!)
+    const trailOffset = (this.textures.trailColor.offset.y + (dz / TRACK_LENGTH) * 16) % 1;
+    this.textures.trailColor.offset.y = trailOffset;
+    this.textures.trailBump.offset.y = trailOffset;
+    this.textures.trailRoughness.offset.y = trailOffset;
 
-    // 2. Scroll GPU-instanced stylized grass blades (1 uniform float update!)
+    const stoneOffset = (this.textures.stoneColor.offset.y + (dz / TRACK_LENGTH) * 22) % 1;
+    this.textures.stoneColor.offset.y = stoneOffset;
+    this.textures.stoneBump.offset.y = stoneOffset;
+    this.textures.stoneRoughness.offset.y = stoneOffset;
+
+    const meadowOffset = (this.textures.meadowColor.offset.y + (dz / 290) * 15) % 1;
+    this.textures.meadowColor.offset.y = meadowOffset;
+    this.textures.meadowBump.offset.y = meadowOffset;
+    this.textures.meadowRoughness.offset.y = meadowOffset;
+
+    // 2. Scroll GPU-instanced stylized grass tufts & wildflower clumps (1 uniform float update!)
     this.grassUniforms.uScrollZ.value = (this.grassUniforms.uScrollZ.value + dz) % TRACK_LENGTH;
 
-    // 3. Scroll all CC0 GLB instanced prop layers (trees, ruins, statues, tents, crates, chests)
+    // 3. Scroll all 3-palette puffy trees, watchtowers & CC0 GLB instanced prop layers
     for (const layer of this.glbInstancedLayers) {
       for (const s of layer.slots) {
         s.z += dz;
@@ -2319,7 +2401,7 @@ export class RingFitScene {
     }
     this.landmarkRingsInst.instanceMatrix.needsUpdate = true;
 
-    // 6. Scroll instanced clouds
+    // 6. Scroll instanced shaded cumulus clouds
     for (const c of this.cloudSlots) {
       c.z += dz * 0.18;
       if (c.z > 25) c.z -= 160;
@@ -2342,13 +2424,7 @@ export class RingFitScene {
       this.parrotMixer?.update(dt);
     }
 
-    // 8. Scroll procedural coral trees, bushes & boulders
-    for (const t of this.treeSlots) {
-      t.z += dz;
-      if (t.z > 18) t.z -= TRACK_LENGTH;
-    }
-    this.syncStylizedTreeInstances(this.coralTreeInst);
-
+    // 8. Scroll flowering bushes & mossy canyon boulders
     for (const b of this.bushPositions) {
       b.z += dz;
       if (b.z > 18) b.z -= TRACK_LENGTH;

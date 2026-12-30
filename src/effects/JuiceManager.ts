@@ -47,11 +47,12 @@ export class JuiceManager {
   public readonly burstLight: THREE.PointLight;
   private burstLightIntensity = 0;
 
-  // Screen shake, hit-stop, FOV boost
+  // Screen shake, hit-stop, FOV boost & rhythmic camera bob
   private shakeTrauma = 0;
   public hitStopTimer = 0;
   private fovBoost = 0;
   private sprintSurgeTimer = 0;
+  private camBobPhase = 0;
   private flashAlpha = 0;
   private flashColor = '#fff7cc';
 
@@ -222,7 +223,11 @@ export class JuiceManager {
   }
 
   public spawnDust(worldPos: THREE.Vector3): void {
-    this.spawnBurst(worldPos, 2, [0xfde68a, 0xe7d3a7, 0xffffff], 2.2, 0.32, 1.2);
+    this.spawnBurst(worldPos, 2, [0xfde68a, 0xe7d3a7, 0xffffff], 2.4, 0.36, 1.35);
+  }
+
+  public spawnLeafFlutter(worldPos: THREE.Vector3): void {
+    this.spawnBurst(worldPos, 2, [0x9ef048, 0xfacc15, 0xff8a75, 0x4ade80], 3.1, 0.62, -1.6);
   }
 
   public spawnFeverFlame(worldPos: THREE.Vector3): void {
@@ -322,20 +327,27 @@ export class JuiceManager {
       this.burstLight.intensity = 0;
     }
 
-    // Update Camera Screen Shake & Wide FOV Stretch
+    // Update Camera Screen Shake, Gentle Running Bob & Dynamic Sprint FOV Stretch
     if (this.shakeTrauma > 0) {
       this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 2.1);
     }
     const shakeAmt = this.shakeTrauma * this.shakeTrauma * 0.45;
+    this.camBobPhase += dt * (4.5 + runIntensity * 9.5);
+    const bobAmp = Math.max(0, runIntensity - 0.08) * 0.085;
+    const bobY = Math.abs(Math.sin(this.camBobPhase)) * bobAmp;
+    const bobX = Math.cos(this.camBobPhase * 0.5) * bobAmp * 0.55;
+    // Gentle camera chase-lag toward player's lane for tactile carving feel
+    const chaseX = playerPos.x * 0.16;
+
     camera.position.set(
-      baseCamPos.x + (Math.random() - 0.5) * 2 * shakeAmt,
-      baseCamPos.y + (Math.random() - 0.5) * 1.6 * shakeAmt,
-      baseCamPos.z,
+      baseCamPos.x + chaseX + bobX + (Math.random() - 0.5) * 2 * shakeAmt,
+      baseCamPos.y + bobY + (Math.random() - 0.5) * 1.6 * shakeAmt,
+      baseCamPos.z - runIntensity * 0.35,
     );
 
-    const targetFov = 58 + runIntensity * 5 + (feverActive ? 4 : 0) + this.fovBoost;
-    this.fovBoost = Math.max(0, this.fovBoost - dt * 16);
-    camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 9);
+    const targetFov = 57 + runIntensity * 7.2 + (feverActive ? 4.5 : 0) + this.fovBoost;
+    this.fovBoost = Math.max(0, this.fovBoost - dt * 15);
+    camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8.5);
     camera.updateProjectionMatrix();
 
     // Update 3D pooled particles

@@ -659,3 +659,324 @@ export function createWaterfallVista(
 
   return group;
 }
+
+/**
+ * Helper to bake flat solid color + transform into a non-indexed BufferGeometry
+ * with clean (position, normal, color) attributes for single-draw-call InstancedMeshes.
+ */
+function bakeColoredPart(
+  raw: THREE.BufferGeometry,
+  hex: number,
+  pos: [number, number, number] = [0, 0, 0],
+  rot: [number, number, number] = [0, 0, 0],
+  scale: [number, number, number] = [1, 1, 1],
+): THREE.BufferGeometry {
+  const g = raw.index ? raw.toNonIndexed() : raw.clone();
+  raw.dispose();
+  if (g.attributes.uv) g.deleteAttribute('uv');
+  if (g.attributes.tangent) g.deleteAttribute('tangent');
+  if (!g.attributes.normal) g.computeVertexNormals();
+
+  const mat4 = new THREE.Matrix4().compose(
+    new THREE.Vector3(...pos),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)),
+    new THREE.Vector3(...scale),
+  );
+  g.applyMatrix4(mat4);
+
+  const c = new THREE.Color(hex);
+  const count = g.attributes.position.count;
+  const cols = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    cols[i * 3] = c.r;
+    cols[i * 3 + 1] = c.g;
+    cols[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  return g;
+}
+
+/**
+ * Builds a complete high-craft Nintendo Ring Fit stylized tree (curved bark trunk
+ * with flared roots + 6-cluster puffy displaced canopy with warm sunlit top & cool
+ * teal-shaded underside) merged into 1 single vertex-colored BufferGeometry (1 draw call!).
+ */
+export function createMergedStylizedTreeGeometry(palette: FoliagePalette): THREE.BufferGeometry {
+  const trunkRaw = createOrganicTrunkGeometry();
+  const trunk = trunkRaw.index ? trunkRaw.toNonIndexed() : trunkRaw;
+  if (trunk.attributes.uv) trunk.deleteAttribute('uv');
+  if (!trunk.attributes.normal) trunk.computeVertexNormals();
+
+  // Warm-to-cool vertical bark shading on the organic curved trunk
+  const tPos = trunk.attributes.position;
+  const tCols = new Float32Array(tPos.count * 3);
+  const barkTop = new THREE.Color(0x8c5a37);
+  const barkBot = new THREE.Color(0x52311e);
+  const tmp = new THREE.Color();
+  for (let i = 0; i < tPos.count; i++) {
+    const h = THREE.MathUtils.clamp(tPos.getY(i) / 3.4, 0, 1);
+    tmp.copy(barkBot).lerp(barkTop, h);
+    tCols[i * 3] = tmp.r;
+    tCols[i * 3 + 1] = tmp.g;
+    tCols[i * 3 + 2] = tmp.b;
+  }
+  trunk.setAttribute('color', new THREE.BufferAttribute(tCols, 3));
+
+  const canopyRaw = createPuffyCanopyGeometry(palette);
+  const canopy = canopyRaw.index ? canopyRaw.toNonIndexed() : canopyRaw;
+  if (canopy.attributes.uv) canopy.deleteAttribute('uv');
+  if (!canopy.attributes.normal) canopy.computeVertexNormals();
+
+  const merged = mergeGeometries([trunk, canopy], false);
+  trunk.dispose();
+  canopy.dispose();
+  if (!merged) throw new Error('Failed to merge stylized tree geometry');
+  return merged;
+}
+
+/**
+ * Builds a lush 3-blade curved grass tuft cluster (24 triangles per tuft) so
+ * 3,600 InstancedMesh instances display 10,800 waving curved blades in 1 single draw call!
+ * Stores height (0..1) in uv.y and per-blade phase offset in uv.x.
+ */
+export function createMultiBladeGrassTuftGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const blades = [
+    { angle: 0.0, height: 0.68, width: 0.14, lean: 0.24, offsetX: 0.0, offsetZ: 0.0, phase: 0.0 },
+    { angle: 2.15, height: 0.54, width: 0.12, lean: 0.28, offsetX: -0.09, offsetZ: 0.06, phase: 0.35 },
+    { angle: 4.25, height: 0.6, width: 0.13, lean: 0.26, offsetX: 0.09, offsetZ: -0.05, phase: 0.7 },
+  ];
+
+  const segments = 3;
+  let vertBase = 0;
+
+  for (const b of blades) {
+    const cosA = Math.cos(b.angle);
+    const sinA = Math.sin(b.angle);
+
+    for (let s = 0; s <= segments; s++) {
+      const t = s / segments;
+      const halfW = b.width * (1 - t * 0.88) * 0.5;
+      const y = t * b.height;
+      const bend = t * t * b.lean;
+
+      // Local blade vertices rotated around Y by b.angle
+      const lx0 = -halfW;
+      const lx1 = halfW;
+      const lz = bend;
+
+      const wx0 = lx0 * cosA - lz * sinA + b.offsetX;
+      const wz0 = lx0 * sinA + lz * cosA + b.offsetZ;
+      const wx1 = lx1 * cosA - lz * sinA + b.offsetX;
+      const wz1 = lx1 * sinA + lz * cosA + b.offsetZ;
+
+      positions.push(wx0, y, wz0, wx1, y, wz1);
+      uvs.push(b.phase, t, b.phase, t);
+    }
+
+    for (let s = 0; s < segments; s++) {
+      const row = vertBase + s * 2;
+      indices.push(row, row + 1, row + 2, row + 1, row + 3, row + 2);
+    }
+    vertBase += (segments + 1) * 2;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a cheerful wildflower clump (3 green stems + white & sunny-yellow blossoms
+ * with warm golden centers) for single-draw-call GPU-scrolled InstancedMesh placement.
+ */
+export function createWildflowerClumpGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const flowers = [
+    { x: 0.0, y: 0.44, z: 0.0, petal: 0xffffff, center: 0xfacc15, scale: 1.0 },
+    { x: -0.22, y: 0.36, z: 0.14, petal: 0xfef08a, center: 0xf97316, scale: 0.86 },
+    { x: 0.2, y: 0.38, z: -0.12, petal: 0xffffff, center: 0xfbbf24, scale: 0.9 },
+  ];
+
+  for (const f of flowers) {
+    parts.push(
+      bakeColoredPart(
+        new THREE.CylinderGeometry(0.02, 0.032, f.y, 5),
+        0x22a84a,
+        [f.x, f.y * 0.5, f.z],
+      ),
+    );
+    // 4-sided star blossom head
+    parts.push(
+      bakeColoredPart(
+        new THREE.CylinderGeometry(0.15 * f.scale, 0.06 * f.scale, 0.06, 5),
+        f.petal,
+        [f.x, f.y + 0.02, f.z],
+      ),
+    );
+    parts.push(
+      bakeColoredPart(
+        new THREE.SphereGeometry(0.065 * f.scale, 6, 5),
+        f.center,
+        [f.x, f.y + 0.055, f.z],
+      ),
+    );
+  }
+
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  if (!merged) throw new Error('Failed to merge wildflower clump geometry');
+  return merged;
+}
+
+/**
+ * Builds a sweeping, Nintendo-style distant horizon mountain & canyon mesa ring
+ * (1 single draw call!) with sunlit jade/lavender peaks and cool cyan-blue bases
+ * that melt seamlessly into THREE.FogExp2.
+ */
+export function createHorizonMountainRingGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const peakTop = new THREE.Color(0x9dc7e8);
+  const peakSun = new THREE.Color(0xdbeafe);
+  const peakMid = new THREE.Color(0x69a4c9);
+  const peakBase = new THREE.Color(0x4b879a);
+  const tmp = new THREE.Color();
+
+  const peakCount = 26;
+  for (let i = 0; i < peakCount; i++) {
+    const angle = (i / peakCount) * Math.PI * 2;
+    const radius = 122 + (i % 3) * 14;
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius - 45;
+    const height = 24 + ((i * 17) % 24);
+    const width = 20 + ((i * 13) % 16);
+
+    const raw = new THREE.ConeGeometry(width, height, 6, 2);
+    const g = raw.index ? raw.toNonIndexed() : raw;
+    raw.dispose();
+    if (g.attributes.uv) g.deleteAttribute('uv');
+
+    const pos = g.attributes.position;
+    const cols = new Float32Array(pos.count * 3);
+    for (let v = 0; v < pos.count; v++) {
+      let vx = pos.getX(v);
+      const vy = pos.getY(v) + height * 0.5;
+      let vz = pos.getZ(v);
+      const wobble = 1 + 0.16 * Math.sin(vx * 0.25 + i) * Math.cos(vz * 0.25 - i);
+      vx *= wobble;
+      vz *= wobble;
+      pos.setXYZ(v, vx + x, vy - 2.0, vz + z);
+
+      const hNorm = THREE.MathUtils.clamp(vy / height, 0, 1);
+      if (hNorm > 0.72) {
+        tmp.copy(peakTop).lerp(peakSun, (hNorm - 0.72) / 0.28);
+      } else if (hNorm > 0.35) {
+        tmp.copy(peakMid).lerp(peakTop, (hNorm - 0.35) / 0.37);
+      } else {
+        tmp.copy(peakBase).lerp(peakMid, hNorm / 0.35);
+      }
+      cols[v * 3] = tmp.r;
+      cols[v * 3 + 1] = tmp.g;
+      cols[v * 3 + 2] = tmp.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    g.computeVertexNormals();
+    parts.push(g);
+  }
+
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  if (!merged) throw new Error('Failed to merge horizon mountain ring');
+  return merged;
+}
+
+/**
+ * Builds a single-draw-call merged Ancient Stone & Wood Watchtower landmark
+ * (tapered stone tower, battlements, recessed dark archway, hanging green ivy,
+ * wooden lookout platform & bright orange pennant) for epic background scale!
+ */
+export function createMergedWatchtowerGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const STONE_LIGHT = 0xc5bca9;
+  const STONE_MID = 0xa89f8c;
+  const ARCH_DARK = 0x1e293b;
+  const WOOD = 0xb5723c;
+  const IVY = 0x3ba849;
+  const FLAG_ORANGE = 0xff7315;
+
+  // Stone plinth & tapered watchtower shaft
+  parts.push(bakeColoredPart(new THREE.CylinderGeometry(2.8, 3.2, 1.3, 4), STONE_MID, [0, 0.65, 0], [0, Math.PI * 0.25, 0]));
+  parts.push(bakeColoredPart(new THREE.CylinderGeometry(1.9, 2.75, 8.6, 4), STONE_LIGHT, [0, 5.4, 0], [0, Math.PI * 0.25, 0]));
+  parts.push(bakeColoredPart(new THREE.BoxGeometry(3.45, 0.68, 3.45), STONE_MID, [0, 9.9, 0]));
+
+  // 4 corner battlements
+  for (const [mx, mz] of [
+    [-1.35, -1.35],
+    [1.35, -1.35],
+    [-1.35, 1.35],
+    [1.35, 1.35],
+  ] as const) {
+    parts.push(bakeColoredPart(new THREE.BoxGeometry(0.72, 0.72, 0.72), STONE_LIGHT, [mx, 10.55, mz]));
+  }
+
+  // Recessed archway facing path
+  parts.push(bakeColoredPart(new THREE.BoxGeometry(1.75, 2.75, 0.55), STONE_MID, [0, 2.2, 1.85]));
+  parts.push(bakeColoredPart(new THREE.BoxGeometry(1.15, 2.15, 0.62), ARCH_DARK, [0, 1.9, 1.9]));
+
+  // Clinging emerald ivy clusters
+  for (let i = 0; i < 6; i++) {
+    parts.push(
+      bakeColoredPart(
+        new THREE.DodecahedronGeometry(0.55, 0),
+        IVY,
+        [-1.35 + (i % 2) * 0.45, 9.2 - i * 1.05, 1.55 + (i % 2) * 0.16],
+      ),
+    );
+  }
+
+  // Wooden lookout balcony beam & fluttering orange flag
+  parts.push(bakeColoredPart(new THREE.BoxGeometry(0.26, 0.26, 3.1), WOOD, [1.65, 7.6, 0.5], [0, 0.2, 0]));
+  parts.push(bakeColoredPart(new THREE.BoxGeometry(2.2, 0.22, 0.24), WOOD, [1.75, 6.9, 1.0], [0, 0, -0.55]));
+  parts.push(bakeColoredPart(new THREE.CylinderGeometry(0.06, 0.08, 3.5, 6), WOOD, [1.25, 12.1, -1.0]));
+  parts.push(bakeColoredPart(new THREE.ConeGeometry(0.52, 2.1, 3), FLAG_ORANGE, [2.25, 13.3, -1.0], [0, 0, -Math.PI * 0.5]));
+
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  if (!merged) throw new Error('Failed to merge watchtower geometry');
+  return merged;
+}
+
+/**
+ * Builds a hand-painted cumulus cloud puff with warm sunlit cream-white top
+ * transitioning softly to a cool sky-blue shaded underside.
+ */
+export function createShadedCloudPuffGeometry(): THREE.BufferGeometry {
+  const raw = new THREE.IcosahedronGeometry(2.4, 2);
+  const g = raw.index ? raw.toNonIndexed() : raw;
+  raw.dispose();
+  if (g.attributes.uv) g.deleteAttribute('uv');
+
+  const pos = g.attributes.position;
+  const cols = new Float32Array(pos.count * 3);
+  const topCol = new THREE.Color(0xfffef8);
+  const botCol = new THREE.Color(0xcce7ff);
+  const tmp = new THREE.Color();
+
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    const t = THREE.MathUtils.clamp((y + 2.2) / 4.4, 0, 1);
+    tmp.copy(botCol).lerp(topCol, Math.pow(t, 0.72));
+    cols[i * 3] = tmp.r;
+    cols[i * 3 + 1] = tmp.g;
+    cols[i * 3 + 2] = tmp.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  g.computeVertexNormals();
+  return g;
+}

@@ -556,6 +556,7 @@ export class PlayerAvatar {
       ]),
     );
     const headMesh = new THREE.Mesh(headGeo, bodyMat);
+    headMesh.castShadow = true;
     this.headGroup.add(headMesh);
 
     const headband = new THREE.Mesh(
@@ -656,6 +657,7 @@ export class PlayerAvatar {
         ]),
       );
       const thighMesh = new THREE.Mesh(thighMergedGeo, bodyMat);
+      thighMesh.castShadow = true;
       hipPivot.add(thighMesh);
 
       kneePivot.position.set(0, -0.41, 0);
