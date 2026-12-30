@@ -179,6 +179,23 @@ function makeDirtTrailTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, 8, 256);
   ctx.fillRect(248, 0, 8, 256);
 
+  // Crisp painted white 3-lane divider dashes (matches ±1.25 inside 8.6-wide road)
+  ctx.fillStyle = 'rgba(255, 250, 236, 0.78)';
+  ctx.fillRect(88, 26, 5, 118);
+  ctx.fillRect(163, 26, 5, 118);
+
+  // Subtle glowing sky-blue center forward chevron
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.36)';
+  ctx.beginPath();
+  ctx.moveTo(128, 176);
+  ctx.lineTo(148, 198);
+  ctx.lineTo(140, 206);
+  ctx.lineTo(128, 192);
+  ctx.lineTo(116, 206);
+  ctx.lineTo(108, 198);
+  ctx.closePath();
+  ctx.fill();
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;

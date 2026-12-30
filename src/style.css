@@ -2390,3 +2390,100 @@ img.pixel-art {
     padding: 16px 14px;
   }
 }
+
+/* ---------- Performance HUD, Graphics Quality Toggle & Hand-Punch Touch Buttons ---------- */
+.perf-debug-badge {
+  position: fixed;
+  top: 112px;
+  left: 16px;
+  z-index: 60;
+  padding: 5px 11px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.84);
+  color: #4ade80;
+  border: 1px solid rgba(74, 222, 128, 0.42);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.35);
+}
+
+.perf-debug-badge.hidden {
+  display: none;
+}
+
+.quality-pill-btn {
+  height: 38px;
+  padding: 0 11px;
+  border-radius: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.88);
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 900;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--shadow-soft);
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.quality-pill-btn:active {
+  transform: scale(0.94);
+}
+
+.quality-pill-btn.q-high {
+  background: linear-gradient(135deg, #0ea5e9, #10b981);
+  color: #ffffff;
+  border-color: #a7f3d0;
+}
+
+.quality-pill-btn.q-balanced {
+  background: linear-gradient(135deg, #f59e0b, #fb923c);
+  color: #ffffff;
+  border-color: #fde68a;
+}
+
+.quality-pill-btn.q-school {
+  background: #334155;
+  color: #e2e8f0;
+  border-color: #94a3b8;
+}
+
+.touch-punches {
+  display: flex;
+  gap: 6px;
+}
+
+.touch-punch-left {
+  background: linear-gradient(135deg, #e0f2fe, #bae6fd);
+  color: #0369a1;
+  border-color: #38bdf8;
+}
+
+.touch-punch-right {
+  background: linear-gradient(135deg, #ffedd5, #fed7aa);
+  color: #c2410c;
+  border-color: #fb923c;
+}
+
+@media (max-width: 760px) {
+  .touch-controls {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .touch-btn {
+    min-width: 50px;
+    height: 42px;
+    padding: 0 9px;
+    font-size: 0.78rem;
+  }
+
+  .quality-pill-btn {
+    height: 34px;
+    padding: 0 8px;
+    font-size: 0.72rem;
+  }
+}

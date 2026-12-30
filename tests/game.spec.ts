@@ -101,6 +101,7 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
   test('Desktop 1920x1080 (Part 2): HUD Quiz, Ring Blast, x5 Rainbow Resonance, Wrong Remediation & Dual Report Card', async ({
     page,
   }) => {
+    test.setTimeout(150_000);
     const consoleErrors: string[] = [];
     page.on('console', (msg) => {
       if (msg.type() === 'error') consoleErrors.push(msg.text());
@@ -150,6 +151,50 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await expect(page.locator('#btn-hud-quiet')).toHaveClass(/active/);
     await expect(page.locator('#btn-hud-privacy')).toHaveClass(/active/);
 
+    // Verify FPS/Draw Calls HUD is hidden by default, toggles with F key, and Draw Calls < 60!
+    await expect(page.locator('#perf-debug-badge')).toBeHidden();
+    await page.keyboard.press('KeyF');
+    await expect(page.locator('#perf-debug-badge')).toBeVisible();
+    await page.waitForTimeout(360);
+    await expect(page.locator('#perf-debug-badge')).toContainText('FPS');
+    await expect(page.locator('#perf-debug-badge')).toContainText('Calls');
+
+    const renderStats = await page.evaluate(() => window.__RING_FIT_DEBUG__?.getRenderStats());
+    expect(renderStats).toBeTruthy();
+    expect(renderStats!.calls).toBeGreaterThan(5);
+    expect(renderStats!.calls).toBeLessThan(60);
+
+    // Verify Graphics Quality Toggle pill cycles High -> Balanced -> School PC -> High
+    await expect(page.locator('#btn-hud-quality')).toContainText('高畫質');
+    await page.locator('#btn-hud-quality').click();
+    await expect(page.locator('#btn-hud-quality')).toContainText('平衡');
+    await page.locator('#btn-hud-quality').click();
+    await expect(page.locator('#btn-hud-quality')).toContainText('課室電腦');
+    await page.locator('#btn-hud-quality').click();
+    await expect(page.locator('#btn-hud-quality')).toContainText('高畫質');
+
+    // Verify Left & Right Side-Flank Little Monster Hand-Swipe Combat!
+    const beforeSideKo = await page.evaluate(() => window.__RING_FIT_DEBUG__?.getState().monstersDefeated ?? 0);
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.spawnSideMonsterNow('left'));
+    await page.keyboard.press('KeyQ');
+    await expect
+      .poll(() => page.evaluate(() => window.__RING_FIT_DEBUG__?.getState().monstersDefeated ?? 0), { timeout: 5000 })
+      .toBeGreaterThanOrEqual(beforeSideKo + 1);
+
+    const afterLeftKo = await page.evaluate(() => window.__RING_FIT_DEBUG__?.getState().monstersDefeated ?? 0);
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.spawnSideMonsterNow('right'));
+    await page.waitForTimeout(160);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/02a-desktop-side-monster-fps.png` });
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.spawnSideMonsterNow('right'));
+    await page.keyboard.press('KeyR');
+    await expect
+      .poll(() => page.evaluate(() => window.__RING_FIT_DEBUG__?.getState().monstersDefeated ?? 0), { timeout: 5000 })
+      .toBeGreaterThanOrEqual(afterLeftKo + 1);
+
+    // Hide perf badge again with F key before clean HUD overlap checks
+    await page.keyboard.press('KeyF');
+    await expect(page.locator('#perf-debug-badge')).toBeHidden();
+
     // Simulate keyboard movement (left, right, jump, squat, sprint)
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('Space');
@@ -167,6 +212,9 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     });
     await expect(page.locator('#quiz-banner')).toBeVisible();
     await page.waitForTimeout(280);
+
+    const quizRenderStats = await page.evaluate(() => window.__RING_FIT_DEBUG__?.getRenderStats());
+    expect(quizRenderStats!.calls).toBeLessThan(60);
 
     const statsBox = await page.locator('.hud-stats-panel').boundingBox();
     const quizBox = await page.locator('#quiz-banner').boundingBox();

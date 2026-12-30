@@ -1,33 +1,21 @@
-# 外部 3D 模型（`.glb`）熱插拔指南（Mixamo / Sketchfab / Blender）
+# 免費 CC0 3D 模型資產目錄 (`public/assets/models/`)
 
-本專案已內建高質感程序化 3D 運動員角色、秋紅／珊瑚／翠綠多層樹冠樹木、古石瞭望塔、發光能量環石柱、斜角木箱、苔蘚巨岩與瀑布場景；若你想進一步換成免費外部 `.glb` 模型，只需以下 3 步：
+本目錄已內置 8 個免費開源 **CC0 (Public Domain)** 低多邊形 3D `.glb` 模型，透過 `GLTFLoader` 自動載入並合併為 `THREE.InstancedMesh`（每個模型群組只佔 1 Draw Call），大幅提升峽谷景緻細節同時保持 60FPS 流暢度！
 
-## 步驟 1：從免費網站下載 `.glb` 模型
-- **Mixamo（免費跑步角色＋動畫）**：前往 [mixamo.com](https://www.mixamo.com/) 揀選角色並下載 Running / Jump / Crouch 動畫（FBX），於 Blender 合併動畫軌並匯出為 `player.glb`（勾選 Apply Modifiers + Include Animations）。
-  - `PlayerAvatar` 會自動將角色高度標準化為 `1.75m`、自動對齊地面與朝向跑道前方、自動開啟全身即時陰影，並自動配對名稱含 `run` / `jump` / `squat` / `crouch` / `idle` 的動畫片段！
-- **Sketchfab / Quaternius（免費 CC0 Low-Poly 風景或 Boss）**：下載低面數古蹟塔 `ruins.glb` 或怪物 `boss.glb`。
+## 已內置之免費 CC0 模型清單
+| 檔案名稱 | 用途 | 授權與來源 |
+|---|---|---|
+| `tree_detailed.glb` | 跑道兩旁立體茂密綠樹 | CC0 — Kenney Nature Kit |
+| `tree_detailed_fall.glb` | 峽谷暖色系秋葉樹 | CC0 — Kenney Nature Kit |
+| `statue_ring.glb` | 跑道兩旁古石環形雕像地標 | CC0 — Kenney Nature Kit |
+| `tent_camp.glb` | 峽谷草原冒險營地帳篷 | CC0 — Kenney Nature Kit |
+| `ruins_arch.glb` | 古代石拱門遺蹟 | CC0 — Kenney Castle Kit |
+| `crate.glb` | 跑道旁立體木板箱 | CC0 — Kenney Platformer Kit |
+| `chest.glb` | 跑道旁閃亮寶箱裝飾 | CC0 — Kenney Platformer Kit |
+| `parrot.glb` | 天空展翅盤旋的動態彩色鸚鵡（含拍翼動畫） | CC0 — Three.js Official Models (`mrdoob/three.js`) |
 
-## 步驟 2：放進本資料夾
-將 `.glb` 檔案放進 `public/assets/models/`：
-```text
-public/assets/models/
-├── player.glb
-├── ruins.glb
-└── boss.glb
-```
-
-## 步驟 3：於 `public/assets/manifest.json` 登記
-```json
-{
-  "models": {
-    "player": "./assets/models/player.glb",
-    "ruins": "./assets/models/ruins.glb",
-    "boss": "./assets/models/boss.glb"
-  },
-  "sfx": {},
-  "textures": {
-    "pixelBadges": "./assets/textures/pixel-badges.png"
-  }
-}
-```
-完成後重新 `npm run build` 或 `git push`，`Preloader` 便會自動透過 `THREE.GLTFLoader` 載入並顯示預載進度條！若未放檔案或載入失敗，會自動無縫切換回內建精緻 3D 模型，保證零報錯。
+## 自訂替換主角或 Boss（選用）
+如欲替換主角或 Boss，可從 Mixamo 或 Sketchfab 下載免費 `.glb` 模型放到此資料夾並在 `public/assets/manifest.json` 登記：
+- `player.glb`（自動正規化身高與朝向，並支援 Run/Jump/Squat/Idle 動畫）
+- `boss.glb`（替換關底 3 血懶惰數字獸 Boss）
+未提供時會自動啟用內建的發光運動主角（支援即時雙手 1:1 鏡像追蹤與 3D 商店造型）。

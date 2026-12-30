@@ -1,5 +1,14 @@
 {
-  "models": {},
+  "models": {
+    "treeDetailed": "./assets/models/tree_detailed.glb",
+    "treeFall": "./assets/models/tree_detailed_fall.glb",
+    "statueRing": "./assets/models/statue_ring.glb",
+    "tentCamp": "./assets/models/tent_camp.glb",
+    "ruinsArch": "./assets/models/ruins_arch.glb",
+    "crate": "./assets/models/crate.glb",
+    "chest": "./assets/models/chest.glb",
+    "parrot": "./assets/models/parrot.glb"
+  },
   "sfx": {},
   "textures": {
     "pixelBadges": "./assets/textures/pixel-badges.png"

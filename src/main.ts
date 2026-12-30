@@ -3,11 +3,16 @@ import * as THREE from 'three';
 import { AudioManager } from './core/AudioManager';
 import { Preloader } from './core/Preloader';
 import { FallbackController } from './controllers/FallbackController';
-import { PoseController, type LaneIndex, type MotionInputSnapshot } from './controllers/PoseController';
+import {
+  DEFAULT_ARM_POSE,
+  PoseController,
+  type LaneIndex,
+  type MotionInputSnapshot,
+} from './controllers/PoseController';
 import { GameState, type ControlMode } from './logic/GameState';
 import { MathQuizManager, type MathQuestion } from './logic/MathQuizManager';
 import { ProgressionManager, WORLDS, type GhostSample, type WorldThemeId } from './logic/ProgressionManager';
-import { RingFitScene } from './scenes/RingFitScene';
+import { RingFitScene, type GraphicsQuality, type RenderStats } from './scenes/RingFitScene';
 import { HudController } from './ui/HudController';
 
 declare global {
@@ -38,6 +43,7 @@ export interface RingFitDebugBridge {
     reviewFacts: string[];
     activeQuestion: MathQuestion | null;
     exercise: GameState['exercise'];
+    quality: GraphicsQuality;
   };
   startFallbackGame: () => void;
   confirmCalibrationNow: () => void;
@@ -45,8 +51,11 @@ export interface RingFitDebugBridge {
   setLane: (lane: LaneIndex) => void;
   triggerJump: () => void;
   triggerSquat: () => void;
+  triggerLeftHandSwing: () => void;
+  triggerRightHandSwing: () => void;
   pumpRun: () => void;
   spawnMonsterNow: (lane?: LaneIndex) => void;
+  spawnSideMonsterNow: (side?: 'left' | 'right') => 'left' | 'right';
   spawnSpringHighJumpNow: (lane?: LaneIndex) => void;
   spawnRiskLaneNow: (lane?: LaneIndex) => void;
   fireRingBlastNow: () => void;
@@ -58,6 +67,9 @@ export interface RingFitDebugBridge {
   openShop: () => void;
   openAlbum: () => void;
   selectWorld: (worldId: WorldThemeId) => boolean;
+  setQuality: (quality: GraphicsQuality) => void;
+  getRenderStats: () => RenderStats;
+  togglePerfHud: (force?: boolean) => boolean;
 }
 
 class RingFitMathApp {
@@ -74,6 +86,9 @@ class RingFitMathApp {
 
   private rafId = 0;
   private lastTimestamp = performance.now();
+  private perfFrameCount = 0;
+  private perfLastSampleMs = performance.now();
+  private currentFps = 60;
   private countdownRemainingSec = 3.0;
   private lastCountdownSecond = 3;
   private calibReadyNotified = false;
@@ -84,8 +99,11 @@ class RingFitMathApp {
     posture: 'stand',
     jumpTriggered: false,
     squatTriggered: false,
+    leftHandSwingTriggered: false,
+    rightHandSwingTriggered: false,
     stepDelta: 0,
     runIntensity: 0.5,
+    armPose: { ...DEFAULT_ARM_POSE },
     safetyWarning: false,
     safetyReason: '',
     cameraActive: false,
@@ -177,6 +195,19 @@ class RingFitMathApp {
         );
       },
       onToggleMute: () => this.audio.toggleMute(),
+      onCycleQuality: () => {
+        const cur = this.scene3d.getQualityPreset();
+        const next: GraphicsQuality = cur === 'high' ? 'balanced' : cur === 'balanced' ? 'school' : 'high';
+        this.scene3d.setQualityPreset(next);
+        const label =
+          next === 'high'
+            ? '⚡ 高畫質模式（完整草地波浪＋即時陰影）'
+            : next === 'balanced'
+              ? '⚖️ 平衡模式（中密度草地＋流暢 60FPS）'
+              : '🏫 課室電腦模式（超低耗能 60FPS 優先）';
+        this.hud.showCallout(label, 'info');
+        return next;
+      },
       onFireRingBlast: () => this.tryFireRingBlast(),
       onSelectWorld: (worldId) => {
         if (this.progression.selectWorld(worldId)) {
@@ -245,6 +276,29 @@ class RingFitMathApp {
         this.audio.play('bump');
         this.hud.showCallout('👾 跳高踩爆佢，或者快跑衝刺撞飛小怪獸！', 'warn');
       },
+      onSideMonsterDefeated: (side) => {
+        this.state.recordMonsterDefeat();
+        this.progression.recordMonsterKO();
+        this.chargeRingBlast(35);
+        this.audio.play('monster_smash');
+        if (this.state.config.playMode === 'raid' && !this.state.bossDefeated) {
+          this.applyRaidBossDamage(20);
+        }
+        this.hud.showCallout(
+          side === 'left'
+            ? '🫲 左手重拳轟飛左邊小怪物！+150 分！'
+            : '🫱 右手重拳轟飛右邊小怪物！+150 分！',
+          'fever',
+        );
+      },
+      onSideMonsterMissed: (side) => {
+        this.hud.showCallout(
+          side === 'left'
+            ? '🫲 下次揮左手（或按 Q）打走左邊飛來嘅小怪物！'
+            : '🫱 下次揮右手（或按 R）打走右邊飛來嘅小怪物！',
+          'info',
+        );
+      },
       onSpringLaunched: () => {
         this.state.exercise.superJumps += 1;
         this.audio.play('spring');
@@ -296,6 +350,15 @@ class RingFitMathApp {
     this.hud.renderProgressionState(this.progression);
 
     window.addEventListener('resize', () => this.scene3d.resize());
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyF' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+        const visible = this.hud.togglePerfBadge();
+        if (visible) {
+          const stats = this.scene3d.getRenderStats();
+          this.hud.updatePerfBadge(this.currentFps, stats.calls, stats.triangles, stats.quality);
+        }
+      }
+    });
     window.addEventListener('beforeunload', () => this.dispose());
 
     this.exposeDebugBridge();
@@ -696,6 +759,14 @@ class RingFitMathApp {
           this.scene3d.registerBufferedSquat();
           this.audio.play('squat');
         }
+        if (input.leftHandSwingTriggered) {
+          const hit = this.scene3d.handleHandSwing('left');
+          if (!hit) this.audio.play('lane');
+        }
+        if (input.rightHandSwingTriggered) {
+          const hit = this.scene3d.handleHandSwing('right');
+          if (!hit) this.audio.play('lane');
+        }
         if (input.stepDelta > 0) {
           this.state.exercise.steps += input.stepDelta;
         }
@@ -738,6 +809,7 @@ class RingFitMathApp {
           this.state.bossCharge,
           true,
           this.state.streak,
+          input.armPose,
         );
         this.state.exercise.distanceMeters += distanceDelta;
 
@@ -779,6 +851,18 @@ class RingFitMathApp {
       }
     }
 
+    // Rolling FPS & Draw Calls counter (updates every 300ms when toggled visible with F key)
+    this.perfFrameCount += 1;
+    if (nowMs - this.perfLastSampleMs >= 300) {
+      this.currentFps = (this.perfFrameCount * 1000) / Math.max(1, nowMs - this.perfLastSampleMs);
+      this.perfFrameCount = 0;
+      this.perfLastSampleMs = nowMs;
+      if (this.hud.isPerfBadgeVisible()) {
+        const stats = this.scene3d.getRenderStats();
+        this.hud.updatePerfBadge(this.currentFps, stats.calls, stats.triangles, stats.quality);
+      }
+    }
+
     this.rafId = requestAnimationFrame((t) => this.loop(t));
   }
 
@@ -814,6 +898,7 @@ class RingFitMathApp {
         reviewFacts: this.quiz.getReviewFacts(),
         activeQuestion: this.scene3d.getActiveQuestion(),
         exercise: { ...this.state.exercise },
+        quality: this.scene3d.getQualityPreset(),
       }),
       startFallbackGame: () => {
         void this.startGame('fallback');
@@ -828,8 +913,11 @@ class RingFitMathApp {
       setLane: (lane) => this.fallback.setLane(lane),
       triggerJump: () => this.fallback.triggerJump(),
       triggerSquat: () => this.fallback.triggerSquat(),
+      triggerLeftHandSwing: () => this.fallback.triggerLeftHandSwing(),
+      triggerRightHandSwing: () => this.fallback.triggerRightHandSwing(),
       pumpRun: () => this.fallback.pumpRun(),
       spawnMonsterNow: (lane = 1) => this.scene3d.spawnMonsterNow(lane, -16),
+      spawnSideMonsterNow: (side) => this.scene3d.spawnSideMonsterNow(side, -5),
       spawnSpringHighJumpNow: (lane = 1) => this.scene3d.spawnSpringHighJumpNow(lane, -14),
       spawnRiskLaneNow: (lane = 2) => {
         this.scene3d.spawnRiskRewardLane(lane);
@@ -873,6 +961,19 @@ class RingFitMathApp {
           this.hud.renderProgressionState(this.progression);
         }
         return ok;
+      },
+      setQuality: (quality: GraphicsQuality) => {
+        this.scene3d.setQualityPreset(quality);
+        this.hud.setQualityLabel(quality);
+      },
+      getRenderStats: () => this.scene3d.getRenderStats(),
+      togglePerfHud: (force?: boolean) => {
+        const visible = this.hud.togglePerfBadge(force);
+        if (visible) {
+          const stats = this.scene3d.getRenderStats();
+          this.hud.updatePerfBadge(this.currentFps, stats.calls, stats.triangles, stats.quality);
+        }
+        return visible;
       },
     };
   }

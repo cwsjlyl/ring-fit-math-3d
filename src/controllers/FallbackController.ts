@@ -1,11 +1,12 @@
-import type { LaneIndex, MotionInputSnapshot, PostureState } from './PoseController';
+import { DEFAULT_ARM_POSE, type ArmPoseSnapshot, type LaneIndex, type MotionInputSnapshot, type PostureState } from './PoseController';
 
-const RUN_INERTIA_SEC = 0.6;
+const RUN_INERTIA_SEC = 0.65;
 const JUMP_DURATION_SEC = 0.62;
 const SQUAT_TAP_DURATION_SEC = 0.72;
+const PUNCH_ANIM_DURATION_SEC = 0.34;
 
 /**
- * Keyboard (WASD / Arrow keys / Space / Shift / J), iPad & Mobile touch buttons,
+ * Keyboard (WASD / Arrow keys / Space / Shift / J / Q / R / E), iPad & Mobile touch buttons,
  * plus deterministic signal injection methods for Playwright automated testing.
  */
 export class FallbackController {
@@ -17,12 +18,16 @@ export class FallbackController {
   private squatTimer = 0;
   private squatKeyHeld = false;
 
-  private runIntensity = 0.58;
+  private runIntensity = 0.52;
   private manualBoostTimer = 0;
   private stepAccum = 0;
 
   private pendingJump = false;
   private pendingSquat = false;
+  private pendingLeftPunch = false;
+  private pendingRightPunch = false;
+  private leftPunchAnim = 0;
+  private rightPunchAnim = 0;
   private pendingSteps = 0;
   private pendingRingBlast = false;
   private simulatedSafetyWarning = false;
@@ -44,8 +49,10 @@ export class FallbackController {
     jump: HTMLElement | null;
     squat: HTMLElement | null;
     run: HTMLElement | null;
+    leftPunch?: HTMLElement | null;
+    rightPunch?: HTMLElement | null;
   }): void {
-    const bindAction = (el: HTMLElement | null, action: () => void) => {
+    const bindAction = (el: HTMLElement | null | undefined, action: () => void) => {
       if (!el) return;
       const handler = (e: Event) => {
         e.preventDefault();
@@ -60,6 +67,8 @@ export class FallbackController {
     bindAction(buttons.jump, () => this.triggerJump());
     bindAction(buttons.squat, () => this.triggerSquat());
     bindAction(buttons.run, () => this.pumpRun());
+    bindAction(buttons.leftPunch, () => this.triggerLeftHandSwing());
+    bindAction(buttons.rightPunch, () => this.triggerRightHandSwing());
   }
 
   public reset(): void {
@@ -68,11 +77,15 @@ export class FallbackController {
     this.jumpTimer = 0;
     this.squatTimer = 0;
     this.squatKeyHeld = false;
-    this.runIntensity = this.autoJog ? 0.62 : 0;
+    this.runIntensity = this.autoJog ? 0.52 : 0;
     this.manualBoostTimer = 0;
     this.stepAccum = 0;
     this.pendingJump = false;
     this.pendingSquat = false;
+    this.pendingLeftPunch = false;
+    this.pendingRightPunch = false;
+    this.leftPunchAnim = 0;
+    this.rightPunchAnim = 0;
     this.pendingSteps = 0;
     this.pendingRingBlast = false;
     this.simulatedSafetyWarning = false;
@@ -86,6 +99,16 @@ export class FallbackController {
     if (!this.pendingRingBlast) return false;
     this.pendingRingBlast = false;
     return true;
+  }
+
+  public triggerLeftHandSwing(): void {
+    this.pendingLeftPunch = true;
+    this.leftPunchAnim = PUNCH_ANIM_DURATION_SEC;
+  }
+
+  public triggerRightHandSwing(): void {
+    this.pendingRightPunch = true;
+    this.rightPunchAnim = PUNCH_ANIM_DURATION_SEC;
   }
 
   public setLane(target: LaneIndex): void {
@@ -116,9 +139,13 @@ export class FallbackController {
     }
   }
 
+  /**
+   * Proportional speed ramp: repeated taps steadily build cadence from jog -> sprint
+   * rather than snapping immediately to 100%.
+   */
   public pumpRun(): void {
-    this.runIntensity = Math.min(1, Math.max(0.76, this.runIntensity + 0.14));
-    this.manualBoostTimer = 0.65;
+    this.runIntensity = Math.min(1, this.runIntensity + 0.09);
+    this.manualBoostTimer = 0.7;
     this.pendingSteps += 1;
   }
 
@@ -142,21 +169,24 @@ export class FallbackController {
       this.posture = 'stand';
     }
 
-    // Running speed & 0.6s inertia decay
+    if (this.leftPunchAnim > 0) this.leftPunchAnim = Math.max(0, this.leftPunchAnim - dt);
+    if (this.rightPunchAnim > 0) this.rightPunchAnim = Math.max(0, this.rightPunchAnim - dt);
+
+    // Running speed & 0.65s inertia decay
     if (this.manualBoostTimer > 0) {
       this.manualBoostTimer = Math.max(0, this.manualBoostTimer - dt);
     } else {
-      const targetFloor = this.autoJog ? 0.58 : 0;
+      const targetFloor = this.autoJog ? 0.52 : 0;
       if (this.runIntensity > targetFloor) {
-        this.runIntensity = Math.max(targetFloor, this.runIntensity - dt / RUN_INERTIA_SEC);
+        this.runIntensity = Math.max(targetFloor, this.runIntensity - dt / (RUN_INERTIA_SEC * 1.4));
       } else if (this.runIntensity < targetFloor) {
-        this.runIntensity = Math.min(targetFloor, this.runIntensity + dt * 1.4);
+        this.runIntensity = Math.min(targetFloor, this.runIntensity + dt * 1.2);
       }
     }
 
     // Accumulate realistic rhythmic steps when auto-jogging or sprinting
     if (this.runIntensity > 0.15 && this.posture !== 'jump') {
-      const stepsPerSec = 1.6 + this.runIntensity * 2.6;
+      const stepsPerSec = 1.4 + this.runIntensity * 2.4;
       this.stepAccum += dt * stepsPerSec;
       while (this.stepAccum >= 1) {
         this.stepAccum -= 1;
@@ -164,15 +194,33 @@ export class FallbackController {
       }
     }
 
+    // Drive expressive arm pose during keyboard/touch left/right hand punches
+    const armPose: ArmPoseSnapshot =
+      this.leftPunchAnim > 0 || this.rightPunchAnim > 0
+        ? {
+            active: true,
+            leftPitch: this.leftPunchAnim > 0 ? 1.55 : 0.25,
+            leftRoll: this.leftPunchAnim > 0 ? -1.35 : -0.14,
+            leftElbow: this.leftPunchAnim > 0 ? 0.22 : 0.95,
+            rightPitch: this.rightPunchAnim > 0 ? 1.55 : 0.25,
+            rightRoll: this.rightPunchAnim > 0 ? 1.35 : 0.14,
+            rightElbow: this.rightPunchAnim > 0 ? 0.22 : 0.95,
+          }
+        : DEFAULT_ARM_POSE;
+
     const snap: MotionInputSnapshot = {
       lane: this.lane,
       posture: this.posture,
       jumpTriggered: this.pendingJump,
       squatTriggered: this.pendingSquat,
+      leftHandSwingTriggered: this.pendingLeftPunch,
+      rightHandSwingTriggered: this.pendingRightPunch,
       stepDelta: this.pendingSteps,
       runIntensity: this.runIntensity,
+      cadenceHz: Number((this.runIntensity * 3.8).toFixed(1)),
       armSwingSpeed: this.runIntensity,
       legSwingSpeed: this.runIntensity,
+      armPose,
       safetyWarning: this.simulatedSafetyWarning,
       safetyReason: this.simulatedSafetyWarning ? '請退後一步回到安全綠圈內！' : '',
       cameraActive: false,
@@ -180,6 +228,8 @@ export class FallbackController {
 
     this.pendingJump = false;
     this.pendingSquat = false;
+    this.pendingLeftPunch = false;
+    this.pendingRightPunch = false;
     this.pendingSteps = 0;
 
     return snap;
@@ -215,6 +265,14 @@ export class FallbackController {
       case 'ShiftRight':
       case 'KeyJ':
         this.pumpRun();
+        break;
+      case 'KeyQ':
+      case 'KeyZ':
+        if (!e.repeat) this.triggerLeftHandSwing();
+        break;
+      case 'KeyR':
+      case 'KeyC':
+        if (!e.repeat) this.triggerRightHandSwing();
         break;
       case 'KeyE':
         if (!e.repeat) this.triggerRingBlast();

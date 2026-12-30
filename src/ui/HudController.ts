@@ -90,6 +90,7 @@ const USED_ICONS = {
 import type { CalibrationReadout, LaneIndex, PostureState } from '../controllers/PoseController';
 import type { DifficultyTier, MathQuestion, QuestionMode, RemediationPlan, RemediationStep } from '../logic/MathQuizManager';
 import type { ControlMode, GameConfig, GameState, PlayMode } from '../logic/GameState';
+import type { GraphicsQuality } from '../scenes/RingFitScene';
 import {
   SHOP_ITEMS,
   WORLDS,
@@ -122,6 +123,7 @@ export interface HudCallbacks {
   onToggleNarrow: () => void;
   onToggleAutoJog: () => void;
   onToggleMute: () => boolean;
+  onCycleQuality: () => GraphicsQuality;
   onFireRingBlast: () => void;
   onSelectWorld: (worldId: WorldThemeId) => void;
   onBuyOrEquipItem: (itemId: string) => void;
@@ -247,11 +249,13 @@ export class HudController {
   private readonly arPostureLabel = this.byId('ar-posture-label');
   private readonly arLaneLabel = this.byId('ar-lane-label');
 
+  private readonly btnHudQuality = this.byId('btn-hud-quality');
   private readonly btnHudQuiet = this.byId('btn-hud-quiet');
   private readonly btnHudPrivacy = this.byId('btn-hud-privacy');
   private readonly btnHudNarrow = this.byId('btn-hud-narrow');
   private readonly btnHudAutoJog = this.byId('btn-hud-autojog');
   private readonly btnHudMute = this.byId('btn-hud-mute');
+  private readonly perfDebugBadge = this.byId('perf-debug-badge');
 
   // Teaching remediation elements (2 MC questions -> concise text explanation)
   private readonly teachingCard = this.byId('teaching-card');
@@ -908,6 +912,37 @@ export class HudController {
     this.syncQuickToggleStates();
   }
 
+  public setQualityLabel(quality: GraphicsQuality): void {
+    this.btnHudQuality.classList.remove('q-high', 'q-balanced', 'q-school');
+    if (quality === 'high') {
+      this.btnHudQuality.classList.add('q-high');
+      this.btnHudQuality.textContent = '⚡ 高畫質';
+    } else if (quality === 'balanced') {
+      this.btnHudQuality.classList.add('q-balanced');
+      this.btnHudQuality.textContent = '⚖️ 平衡';
+    } else {
+      this.btnHudQuality.classList.add('q-school');
+      this.btnHudQuality.textContent = '🏫 課室電腦';
+    }
+  }
+
+  public togglePerfBadge(force?: boolean): boolean {
+    const currentlyVisible = !this.perfDebugBadge.classList.contains('hidden');
+    const nextVisible = force !== undefined ? force : !currentlyVisible;
+    this.perfDebugBadge.classList.toggle('hidden', !nextVisible);
+    return nextVisible;
+  }
+
+  public isPerfBadgeVisible(): boolean {
+    return !this.perfDebugBadge.classList.contains('hidden');
+  }
+
+  public updatePerfBadge(fps: number, calls: number, triangles: number, quality: GraphicsQuality): void {
+    const qShort = quality === 'high' ? 'HIGH' : quality === 'balanced' ? 'BAL' : 'SCHOOL';
+    const kTris = (triangles / 1000).toFixed(1);
+    this.perfDebugBadge.textContent = `${Math.round(fps)} FPS · ${calls} Calls · ${kTris}k Tris · ${qShort}`;
+  }
+
   public getTouchButtons() {
     return {
       left: document.getElementById('touch-left'),
@@ -915,6 +950,8 @@ export class HudController {
       jump: document.getElementById('touch-jump'),
       squat: document.getElementById('touch-squat'),
       run: document.getElementById('touch-run'),
+      leftPunch: document.getElementById('touch-left-punch'),
+      rightPunch: document.getElementById('touch-right-punch'),
     };
   }
 
@@ -1058,6 +1095,11 @@ export class HudController {
         this.hideTeachingPopup();
         this.callbacks.onRemediationComplete();
       }
+    });
+
+    this.btnHudQuality.addEventListener('click', () => {
+      const next = this.callbacks.onCycleQuality();
+      this.setQualityLabel(next);
     });
 
     this.btnHudQuiet.addEventListener('click', () => {

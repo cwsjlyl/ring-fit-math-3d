@@ -2,10 +2,24 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { AudioManager } from './AudioManager';
 
+export type ModelAssetKey =
+  | 'player'
+  | 'boss'
+  | 'trees'
+  | 'ruins'
+  | 'treeDetailed'
+  | 'treeFall'
+  | 'statueRing'
+  | 'tentCamp'
+  | 'ruinsArch'
+  | 'crate'
+  | 'chest'
+  | 'parrot';
+
 export interface LoadedAssets {
   pixelBadgeImage: HTMLImageElement | null;
   pixelBadgeTexture: THREE.Texture | null;
-  models: Partial<Record<'player' | 'boss' | 'trees' | 'ruins', GLTF>>;
+  models: Partial<Record<ModelAssetKey, GLTF>>;
   poseEngineReady: boolean;
 }
 
@@ -19,7 +33,7 @@ export type PreloadProgressCallback = (percent: number, message: string) => void
 
 /**
  * Coordinates preloading of pixel badge sprites (forced NearestFilter),
- * optional GLTF/GLB models (Mixamo player.glb, Sketchfab trees.glb / ruins.glb / boss.glb),
+ * bundled Kenney CC0 / Three.js GLB 3D scenery models (plus optional Mixamo player.glb),
  * optional SFX, and MediaPipe module verification.
  */
 export class Preloader {
@@ -39,7 +53,7 @@ export class Preloader {
     onProgress(12, '讀取資源清單與陽光峽谷設定…');
     const manifest = await this.fetchManifest();
 
-    onProgress(34, '載入像素連擊徽章貼圖（NearestFilter）…');
+    onProgress(32, '載入像素連擊徽章貼圖（NearestFilter）…');
     const badgeUrl = manifest.textures?.pixelBadges ?? './assets/textures/pixel-badges.png';
     const badgeImg = await this.loadImage(badgeUrl);
     if (badgeImg) {
@@ -53,18 +67,18 @@ export class Preloader {
       assets.pixelBadgeTexture = tex;
     }
 
-    onProgress(58, '檢查外部 GLB 模型並建構精緻陽光峽谷 3D 資產…');
+    onProgress(54, '載入免費 CC0 3D 模型（樹木、古石拱門、能量環石像、營帳與飛鳥）…');
     const modelEntries = Object.entries(manifest.models ?? {});
-    for (const [key, url] of modelEntries) {
-      if (key === 'player' || key === 'boss' || key === 'trees' || key === 'ruins') {
+    await Promise.all(
+      modelEntries.map(async ([key, url]) => {
         const loaded = await this.tryLoadGLTF(url);
         if (loaded) {
-          assets.models[key] = loaded;
+          assets.models[key as ModelAssetKey] = loaded;
         }
-      }
-    }
+      }),
+    );
 
-    onProgress(78, '初始化 Web Audio 活力音效合成器…');
+    onProgress(80, '初始化 Web Audio 活力音效合成器…');
     await audio.preloadExternalSfx(manifest.sfx ?? {});
 
     onProgress(92, '準備 100% 本地瀏覽器 MediaPipe Pose 引擎…');
