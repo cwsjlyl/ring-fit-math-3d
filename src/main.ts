@@ -105,7 +105,7 @@ class RingFitMathApp {
         this.pose.privacyFilter = cfg.privacyFilter;
         this.audio.voiceReadout = cfg.voiceReadout;
         this.fallback.autoJog = cfg.autoJog;
-        this.quiz.configure(cfg.tier, cfg.questionMode);
+        this.quiz.configure(cfg.tier, cfg.questionMode, cfg.wordProblemBoss);
       },
       onStartGame: (mode) => void this.startGame(mode),
       onSkipCalibration: () => this.skipCalibrationToFallback(),
@@ -255,9 +255,16 @@ class RingFitMathApp {
         this.hud.showCallout('答題衝刺帶就到！前方障礙已清空，準備心算！', 'info');
       },
       onQuizGateSpawned: (question) => {
-        this.audio.speakQuestion(question.a, question.b, question.mode, question.product);
+        this.audio.speakQuestion(
+          question.a,
+          question.b,
+          question.mode,
+          question.product,
+          question.speechText,
+        );
       },
-      onRequestNextQuestion: (isBossUltimate) => this.quiz.nextQuestion(isBossUltimate),
+      onRequestNextQuestion: (isBossUltimate) =>
+        this.quiz.nextQuestion(isBossUltimate || this.state.config.playMode === 'raid'),
       onGateEntered: (question, chosenLane, pos) => this.handleGateResolution(question, chosenLane, pos),
       onBossDefeated: () => {
         this.state.bossDefeated = true;
@@ -331,7 +338,11 @@ class RingFitMathApp {
     this.pose.privacyFilter = this.state.config.privacyFilter;
     this.audio.voiceReadout = this.state.config.voiceReadout;
     this.fallback.autoJog = this.state.config.autoJog;
-    this.quiz.configure(this.state.config.tier, this.state.config.questionMode);
+    this.quiz.configure(
+      this.state.config.tier,
+      this.state.config.questionMode,
+      this.state.config.wordProblemBoss,
+    );
     this.quiz.resetSession();
     this.progression.startRunTracking();
     this.state.resetForNewGame();

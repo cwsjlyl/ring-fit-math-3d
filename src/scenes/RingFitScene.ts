@@ -1580,6 +1580,7 @@ export class RingFitScene {
         correctLane: 1,
         isReview: false,
         isBossUltimate: false,
+        isWordProblem: false,
       },
       z: 40,
       resolved: true,

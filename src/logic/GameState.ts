@@ -19,6 +19,7 @@ export interface GameConfig {
   questionMode: QuestionMode;
   playMode: PlayMode;
   controlMode: ControlMode;
+  wordProblemBoss: boolean;
   narrowMode: boolean;
   quietMode: boolean;
   privacyFilter: boolean;
@@ -41,6 +42,7 @@ export class GameState {
     questionMode: 'standard',
     playMode: 'standard',
     controlMode: 'camera',
+    wordProblemBoss: true,
     narrowMode: false,
     quietMode: false,
     privacyFilter: true,

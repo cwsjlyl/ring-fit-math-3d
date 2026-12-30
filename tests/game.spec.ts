@@ -57,8 +57,9 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await waitForMenuReady(page);
     await assertWebGLCanvasAlive(page);
 
-    // Verify menu title, classroom controls, Daily 3 Quests, 4 Worlds & Raid mode visible
+    // Verify menu title, classroom controls, Boss Word Problem switch, Daily 3 Quests, 4 Worlds & Raid mode visible
     await expect(page.locator('.menu-title')).toContainText('體感乘法大冒險');
+    await expect(page.locator('#toggle-word-problem-boss')).toBeChecked();
     await expect(page.locator('#toggle-quiet-mode')).toBeVisible();
     await expect(page.locator('#toggle-privacy-filter')).toBeChecked();
     await expect(page.locator('#toggle-voice-readout')).toBeChecked();
@@ -170,9 +171,20 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await page.waitForTimeout(160);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/03-desktop-fever-surge.png` });
 
+    // Verify Boss Word Problem Gate (life scenario + guaranteed a+b add-vs-multiply trap!)
+    const bossQ = await page.evaluate(() => {
+      window.__RING_FIT_DEBUG__?.triggerBossNow();
+      return window.__RING_FIT_DEBUG__?.spawnQuizNow(true);
+    });
+    expect(bossQ?.isWordProblem).toBe(true);
+    expect(bossQ?.prompt).toContain('每');
+    expect(bossQ?.choices).toContain(bossQ!.a + bossQ!.b);
+    await expect(page.locator('#quiz-banner')).toHaveClass(/word-problem/);
+    await page.waitForTimeout(240);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/03b-desktop-boss-word-problem.png` });
+
     // Trigger Wrong Answer -> verify unhurried 2-MC-question + concise text explanation flow!
     await page.evaluate(() => {
-      window.__RING_FIT_DEBUG__?.spawnQuizNow(false);
       window.__RING_FIT_DEBUG__?.resolveCurrentGate(false);
     });
     await expect(page.locator('#teaching-overlay')).toHaveClass(/active/);

@@ -783,13 +783,16 @@ export class HudController {
     // Active Math Quiz Board
     if (activeQuestion) {
       this.quizBanner.classList.remove('hidden');
+      this.quizBanner.classList.toggle('word-problem', Boolean(activeQuestion.isWordProblem));
       if (this.lastQuestionId !== activeQuestion.id) {
         this.lastQuestionId = activeQuestion.id;
-        this.quizKicker.textContent = activeQuestion.isBossUltimate
-          ? `🔥 Boss 能量攻防戰・答啱射出黃金環扣 Boss 血！`
-          : activeQuestion.isReview
-            ? '⭐ 錯題強化重溫・今次一定得！'
-            : '答題衝刺帶・衝向正確光門！';
+        this.quizKicker.textContent = activeQuestion.isWordProblem
+          ? '🍩 Boss 生活應用題・分清楚用「乘」定用「加」擊破魔王！'
+          : activeQuestion.isBossUltimate
+            ? '🔥 Boss 能量攻防戰・答啱射出黃金環扣 Boss 血！'
+            : activeQuestion.isReview
+              ? '⭐ 錯題強化重溫・今次一定得！'
+              : '答題衝刺帶・衝向正確光門！';
         this.quizPrompt.textContent = activeQuestion.prompt;
         activeQuestion.choices.forEach((val, idx) => {
           const valSpan = this.choiceEls[idx].querySelector('.choice-val');
@@ -808,6 +811,7 @@ export class HudController {
       });
     } else {
       this.quizBanner.classList.add('hidden');
+      this.quizBanner.classList.remove('word-problem');
       this.lastQuestionId = -1;
     }
   }
@@ -890,6 +894,9 @@ export class HudController {
       });
     };
 
+    bindCheckbox('toggle-word-problem-boss', (v) => {
+      this.config.wordProblemBoss = v;
+    });
     bindCheckbox('toggle-narrow-mode', (v) => {
       this.config.narrowMode = v;
     });

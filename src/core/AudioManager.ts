@@ -280,13 +280,20 @@ export class AudioManager {
    * Optional Web Speech API (speechSynthesis) readout for multiplication questions
    * to reduce visual reading load while running.
    */
-  public speakQuestion(a: number, b: number, mode: 'standard' | 'reverse', product: number): void {
+  public speakQuestion(
+    a: number,
+    b: number,
+    mode: 'standard' | 'reverse',
+    product: number,
+    customSpeechText?: string,
+  ): void {
     if (this.muted || !this.voiceReadout) return;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       window.speechSynthesis.cancel();
       const text =
-        mode === 'standard' ? `${a} 乘 ${b} 等於幾多？` : `${a} 乘幾多等於 ${product}？`;
+        customSpeechText ??
+        (mode === 'standard' ? `${a} 乘 ${b} 等於幾多？` : `${a} 乘幾多等於 ${product}？`);
       const utter = new SpeechSynthesisUtterance(text);
       const voices = window.speechSynthesis.getVoices();
       const zhVoice =
