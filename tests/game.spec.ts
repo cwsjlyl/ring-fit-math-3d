@@ -41,7 +41,7 @@ async function assertWebGLCanvasAlive(page: Page): Promise<void> {
 }
 
 test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification', () => {
-  test('Desktop 1920x1080: Menu, HUD Quiz Board, Correct Acceleration/Fever, Wrong Visual Array Popup & Dual Report Card', async ({
+  test('Desktop 1920x1080 (Part 1): Menu, Shop Cosmetics, 81-Cell Sticker Album & 4-World Switcher', async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -57,12 +57,61 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await waitForMenuReady(page);
     await assertWebGLCanvasAlive(page);
 
-    // Verify menu title & new classroom controls visible, capture Desktop Menu screenshot
+    // Verify menu title, classroom controls, Daily 3 Quests, 4 Worlds & Raid mode visible
     await expect(page.locator('.menu-title')).toContainText('體感乘法大冒險');
     await expect(page.locator('#toggle-quiet-mode')).toBeVisible();
     await expect(page.locator('#toggle-privacy-filter')).toBeChecked();
     await expect(page.locator('#toggle-voice-readout')).toBeChecked();
+    await expect(page.locator('#daily-quests-list .quest-pill')).toHaveCount(3);
+    await expect(page.locator('#world-selector .seg-btn')).toHaveCount(4);
+    await expect(page.locator('#gmode-selector button[data-gmode="raid"]')).toBeVisible();
     await page.screenshot({ path: `${SCREENSHOT_DIR}/01-desktop-menu.png` });
+
+    // #1 Coin Cosmetics Shop: open, buy Lightning Hair (80 coins from 90), enable Teacher Unlock-All, equip Crown
+    await page.locator('#btn-open-shop').click();
+    await expect(page.locator('#shop-overlay')).toHaveClass(/active/);
+    await page.locator('button[data-shop-item="flame:lightning"]').click();
+    await expect(page.locator('#shop-wallet')).toHaveText('10');
+    await page.locator('#btn-teacher-unlock').click();
+    await page.locator('button[data-shop-item="gear:crown"]').click();
+    await page.waitForTimeout(240);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/01b-desktop-shop.png` });
+    await page.locator('#btn-close-shop').click();
+    await expect(page.locator('#shop-overlay')).not.toHaveClass(/active/);
+
+    // #2 81-Cell Multiplication Sticker Album modal check
+    await page.locator('#btn-open-album').click();
+    await expect(page.locator('#album-overlay')).toHaveClass(/active/);
+    await expect(page.locator('#album-grid .album-cell')).toHaveCount(81);
+    await page.waitForTimeout(220);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/01c-desktop-album.png` });
+    await page.locator('#btn-close-album').click();
+    await expect(page.locator('#album-overlay')).not.toHaveClass(/active/);
+
+    // #5 Switch 3D World to Glacier then back to Sunny Canyon (Teacher Unlock-All unlocked all 4)
+    await page.locator('#world-selector button[data-world="glacier"]').click();
+    await expect(page.locator('#world-selector button[data-world="glacier"]')).toHaveClass(/active/);
+    await page.locator('#world-selector button[data-world="canyon"]').click();
+    await expect(page.locator('#world-selector button[data-world="canyon"]')).toHaveClass(/active/);
+
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('Desktop 1920x1080 (Part 2): HUD Quiz, Ring Blast, x5 Rainbow Resonance, Wrong Remediation & Dual Report Card', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('response', (res) => {
+      if (res.status() >= 400) consoleErrors.push(`HTTP ${res.status()}: ${res.url()}`);
+    });
+    page.on('pageerror', (err) => consoleErrors.push(err.message));
+
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await waitForMenuReady(page);
+    await assertWebGLCanvasAlive(page);
 
     // Select Intermediate tier, toggle Quiet Mode & Start via Keyboard/Touch fallback button
     await page.locator('#tier-selector button[data-tier="intermediate"]').click();
@@ -70,26 +119,27 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await page.locator('#btn-start-fallback').click();
     await expect(page.locator('#game-hud')).toHaveClass(/visible/);
     await expect(page.locator('.route-progress-row')).toBeVisible();
+    await expect(page.locator('#btn-ring-blast')).toBeVisible();
     await expect(page.locator('#btn-hud-quiet')).toHaveClass(/active/);
     await expect(page.locator('#btn-hud-privacy')).toHaveClass(/active/);
 
     // Simulate keyboard movement (left, right, jump, squat, sprint)
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('Space');
-    await page.waitForTimeout(260);
+    await page.waitForTimeout(200);
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ShiftLeft');
-    await page.waitForTimeout(260);
+    await page.waitForTimeout(200);
 
-    // Spawn 3D Track Monster + Golden Spring High-Jump Pad & capture action shot!
+    // Spawn 3D Track Monster + Golden Spring High-Jump Pad + Quiz Gate & capture action shot!
     await page.evaluate(() => {
       window.__RING_FIT_DEBUG__?.spawnMonsterNow(0);
       window.__RING_FIT_DEBUG__?.spawnSpringHighJumpNow(2);
       window.__RING_FIT_DEBUG__?.spawnQuizNow(false);
     });
     await expect(page.locator('#quiz-banner')).toBeVisible();
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(280);
 
     const statsBox = await page.locator('.hud-stats-panel').boundingBox();
     const quizBox = await page.locator('#quiz-banner').boundingBox();
@@ -100,20 +150,24 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
 
     await page.screenshot({ path: `${SCREENSHOT_DIR}/02-desktop-hud-quiz.png` });
 
-    // Answer 3 questions correctly to verify acceleration + Fever mode activation!
-    for (let i = 0; i < 3; i++) {
+    // #3 & #10 Answer 5 questions correctly -> Fever (x3) -> Rainbow Resonance (x5) + Fire Ring Blast!
+    for (let i = 0; i < 5; i++) {
       await page.evaluate(() => {
         window.__RING_FIT_DEBUG__?.spawnQuizNow(false);
         window.__RING_FIT_DEBUG__?.resolveCurrentGate(true);
       });
-      await page.waitForTimeout(240);
+      await page.waitForTimeout(140);
     }
 
     const afterCorrectState = await page.evaluate(() => window.__RING_FIT_DEBUG__?.getState());
-    expect(afterCorrectState?.streak).toBe(3);
+    expect(afterCorrectState?.streak).toBe(5);
+    expect(afterCorrectState?.comboTier).toBe(5);
     expect(afterCorrectState?.feverActive).toBe(true);
-    expect(afterCorrectState?.score).toBeGreaterThan(300);
-    await expect(page.locator('#hud-streak-chip')).toHaveClass(/fever/);
+    expect(afterCorrectState?.score).toBeGreaterThan(700);
+    await expect(page.locator('#hud-streak-chip')).toHaveClass(/rainbow/);
+
+    await page.evaluate(() => window.__RING_FIT_DEBUG__?.fireRingBlastNow());
+    await page.waitForTimeout(160);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/03-desktop-fever-surge.png` });
 
     // Trigger Wrong Answer -> verify unhurried 2-MC-question + concise text explanation flow!
@@ -123,7 +177,7 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     });
     await expect(page.locator('#teaching-overlay')).toHaveClass(/active/);
     await expect(page.locator('#rem-badge')).toContainText('1 / 2');
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(280);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/04a-desktop-wrong-mc-step1.png` });
 
     // Complete Question 1 -> advances to Question 2
@@ -133,20 +187,21 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await page.locator('#rem-options button[data-correct="true"]').click();
     await expect(page.locator('#rem-explain-panel')).toBeVisible();
     await expect(page.locator('#btn-teaching-continue')).toBeVisible();
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(280);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/04b-desktop-wrong-explanation.png` });
 
     // Click Continue -> smoothly resumes playing!
     await page.locator('#btn-teaching-continue').click();
     await expect(page.locator('#teaching-overlay')).not.toHaveClass(/active/);
 
-    // Verify mistake fact was recorded and end report card displays dual badges cleanly
+    // Verify mistake fact was recorded and end report card displays dual badges + progression highlights cleanly
     await page.evaluate(() => window.__RING_FIT_DEBUG__?.finishGameNow());
     await expect(page.locator('#result-screen')).toHaveClass(/active/);
     await expect(page.locator('.dim-math')).toBeVisible();
     await expect(page.locator('.dim-fitness')).toBeVisible();
     await expect(page.locator('.chip-review').first()).toBeVisible();
-    await page.waitForTimeout(400);
+    await expect(page.locator('#result-progression-strip .prog-badge').first()).toBeVisible();
+    await page.waitForTimeout(320);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/05-desktop-result-report.png` });
 
     expect(consoleErrors).toEqual([]);

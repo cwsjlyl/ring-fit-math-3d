@@ -1,6 +1,6 @@
 import type { DifficultyTier, QuestionMode } from './MathQuizManager';
 
-export type PlayMode = 'standard' | 'relay';
+export type PlayMode = 'standard' | 'relay' | 'raid';
 export type ControlMode = 'camera' | 'fallback';
 
 export type GamePhase =
@@ -55,20 +55,30 @@ export class GameState {
   public maxStreak = 0;
   public feverActive = false;
 
+  // #3 Ring Blast Ultimate gauge (0..100%)
+  public ringBlastCharge = 0;
+
   public roundDurationSec = 90;
   public timeRemainingSec = 90;
+  public elapsedSec = 0;
 
-  // Classroom Relay state (every 45s or 5 questions swaps to next student)
+  // Classroom Relay / Co-op Raid state (every 45s or 5 questions swaps to next student)
   public relayStudentIndex = 1;
   public relayTimeRemainingSec = 45;
   public relayQuestionsThisTurn = 0;
   public readonly relayMaxQuestionsPerTurn = 5;
   public readonly relayTurnDurationSec = 45;
 
-  // Boss Battle state (appears in final segment of standard mode)
+  // #6 Multi-Phase Standard Boss Battle (3 HP hearts)
   public bossActive = false;
   public bossDefeated = false;
   public bossCharge = 0; // 0..100 built by fast running
+  public bossHp = 3;
+  public readonly bossMaxHp = 3;
+
+  // #9 Classroom Co-op Raid Boss (shared 500 HP across all student turns)
+  public raidBossHp = 500;
+  public readonly raidBossMaxHp = 500;
 
   public exercise: ExerciseStats = {
     steps: 0,
@@ -85,17 +95,21 @@ export class GameState {
     this.streak = 0;
     this.maxStreak = 0;
     this.feverActive = false;
+    this.ringBlastCharge = 35; // Start with encouraging initial charge so kids feel progress fast
 
     this.roundDurationSec = this.config.playMode === 'standard' ? 90 : 180;
     this.timeRemainingSec = this.roundDurationSec;
+    this.elapsedSec = 0;
 
     this.relayStudentIndex = 1;
     this.relayTimeRemainingSec = this.relayTurnDurationSec;
     this.relayQuestionsThisTurn = 0;
 
-    this.bossActive = false;
+    this.bossActive = this.config.playMode === 'raid';
     this.bossDefeated = false;
     this.bossCharge = 0;
+    this.bossHp = this.bossMaxHp;
+    this.raidBossHp = this.raidBossMaxHp;
 
     this.exercise = {
       steps: 0,
@@ -106,26 +120,75 @@ export class GameState {
     };
   }
 
+  public getComboTier(): 0 | 3 | 5 | 8 {
+    if (this.streak >= 8) return 8;
+    if (this.streak >= 5) return 5;
+    if (this.streak >= 3) return 3;
+    return 0;
+  }
+
+  public getScoreMultiplier(): number {
+    if (this.streak >= 8) return 3;
+    if (this.streak >= 5) return 2.5;
+    if (this.feverActive) return 2;
+    return 1;
+  }
+
+  public addRingBlastCharge(amount: number): boolean {
+    const wasReady = this.ringBlastCharge >= 100;
+    this.ringBlastCharge = Math.min(100, Math.max(0, this.ringBlastCharge + amount));
+    return !wasReady && this.ringBlastCharge >= 100;
+  }
+
+  public canFireRingBlast(): boolean {
+    return this.ringBlastCharge >= 100;
+  }
+
+  public consumeRingBlast(): void {
+    this.ringBlastCharge = 0;
+  }
+
+  public damageBoss(amount = 1): number {
+    this.bossHp = Math.max(0, this.bossHp - amount);
+    if (this.bossHp <= 0) {
+      this.bossDefeated = true;
+    }
+    return this.bossHp;
+  }
+
+  public damageRaidBoss(amount: number): number {
+    this.raidBossHp = Math.max(0, this.raidBossHp - amount);
+    if (this.raidBossHp <= 0) {
+      this.bossDefeated = true;
+    }
+    return this.raidBossHp;
+  }
+
   public addCoin(amount = 1): void {
-    const multiplier = this.feverActive ? 2 : 1;
+    const mult = this.getScoreMultiplier();
     this.coins += amount;
-    this.score += 10 * amount * multiplier;
+    this.score += Math.round(10 * amount * mult);
   }
 
   public recordMonsterDefeat(): void {
-    const multiplier = this.feverActive ? 2 : 1;
+    const mult = this.getScoreMultiplier();
     this.monstersDefeated += 1;
     this.coins += 3;
-    this.score += 150 * multiplier;
+    this.score += Math.round(150 * mult);
   }
 
   public recordSkyRingBonus(): void {
-    const multiplier = this.feverActive ? 2 : 1;
+    const mult = this.getScoreMultiplier();
     this.coins += 5;
-    this.score += 120 * multiplier;
+    this.score += Math.round(120 * mult);
   }
 
-  public recordCorrectAnswer(isBossUltimate = false): { triggeredFever: boolean } {
+  public recordCorrectAnswer(isBossUltimate = false): {
+    triggeredFever: boolean;
+    reachedRainbow: boolean;
+    reachedSupernova: boolean;
+  } {
+    const prevStreak = this.streak;
     this.streak += 1;
     if (this.streak > this.maxStreak) {
       this.maxStreak = this.streak;
@@ -135,21 +198,26 @@ export class GameState {
       this.feverActive = true;
     }
 
-    const basePoints = isBossUltimate ? 500 : 120;
+    const basePoints = isBossUltimate ? 380 : 120;
     const streakBonus = this.streak * 25;
-    this.score += basePoints + streakBonus;
+    const mult = this.streak >= 8 ? 1.5 : this.streak >= 5 ? 1.25 : 1;
+    this.score += Math.round((basePoints + streakBonus) * mult);
 
-    if (this.config.playMode === 'relay') {
+    if (this.config.playMode === 'relay' || this.config.playMode === 'raid') {
       this.relayQuestionsThisTurn += 1;
     }
 
-    return { triggeredFever: !wasFever && this.feverActive };
+    return {
+      triggeredFever: !wasFever && this.feverActive,
+      reachedRainbow: prevStreak < 5 && this.streak >= 5,
+      reachedSupernova: prevStreak < 8 && this.streak >= 8,
+    };
   }
 
   public recordWrongAnswer(): void {
     this.streak = 0;
     this.feverActive = false;
-    if (this.config.playMode === 'relay') {
+    if (this.config.playMode === 'relay' || this.config.playMode === 'raid') {
       this.relayQuestionsThisTurn += 1;
     }
   }
@@ -161,7 +229,8 @@ export class GameState {
   }
 
   public shouldTriggerRelayHandoff(): boolean {
-    if (this.config.playMode !== 'relay') return false;
+    if (this.config.playMode !== 'relay' && this.config.playMode !== 'raid') return false;
+    if (this.config.playMode === 'raid' && this.raidBossHp <= 0) return false;
     return (
       this.relayTimeRemainingSec <= 0 ||
       this.relayQuestionsThisTurn >= this.relayMaxQuestionsPerTurn
@@ -170,6 +239,9 @@ export class GameState {
 
   public getRouteProgress(): number {
     if (this.bossDefeated) return 1;
+    if (this.config.playMode === 'raid') {
+      return Math.max(0, Math.min(1, 1 - this.raidBossHp / this.raidBossMaxHp));
+    }
     if (this.roundDurationSec <= 0) return 0;
     const elapsed = this.roundDurationSec - this.timeRemainingSec;
     return Math.max(0, Math.min(1, elapsed / this.roundDurationSec));

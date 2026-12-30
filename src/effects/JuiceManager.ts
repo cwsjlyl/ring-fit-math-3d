@@ -187,6 +187,20 @@ export class JuiceManager {
     this.spawnPixelBadge(0, '超高跳躍!');
   }
 
+  public triggerRingBlast(worldPos: THREE.Vector3): void {
+    this.hitStopTimer = 0.1;
+    this.fovBoost = 16;
+    this.sprintSurgeTimer = 1.8;
+    this.addShake(0.65);
+    this.flashAlpha = 0.42;
+    this.flashColor = '#fef08a';
+    this.burstLight.position.copy(worldPos);
+    this.burstLight.color.setHex(0xffd166);
+    this.burstLightIntensity = 18;
+    this.spawnBurst(worldPos, 46, [0xffd166, 0x38bdf8, 0xf97316, 0xffffff], 14, 0.95, -6);
+    this.spawnPixelBadge(2, '黃金衝擊波!');
+  }
+
   public triggerBossVictory(worldPos: THREE.Vector3): void {
     this.hitStopTimer = 0.18;
     this.fovBoost = 18;
@@ -282,6 +296,7 @@ export class JuiceManager {
     playerPos: THREE.Vector3,
     runIntensity: number,
     feverActive: boolean,
+    comboStreak = 0,
   ): boolean {
     // Handle hit-stop freeze frame (0.18s)
     let inHitStop = false;
@@ -357,12 +372,17 @@ export class JuiceManager {
     }
 
     // Update & render 2D Dynamic Lighting + Speed Lines + Pixel Badges
-    this.render2DLightingLayer(dt, runIntensity, feverActive);
+    this.render2DLightingLayer(dt, runIntensity, feverActive, comboStreak);
 
     return inHitStop;
   }
 
-  private render2DLightingLayer(dt: number, runIntensity: number, feverActive: boolean): void {
+  private render2DLightingLayer(
+    dt: number,
+    runIntensity: number,
+    feverActive: boolean,
+    comboStreak: number,
+  ): void {
     const ctx = this.ctx;
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -376,9 +396,11 @@ export class JuiceManager {
     ctx.fillStyle = sunGrad;
     ctx.fillRect(0, 0, w, h);
 
-    // 2. Fever Golden Flame Edge Glow + Speed Lines during fast sprint / surge
+    // 2. Tiered Combo Aura: x3 Fever Gold -> x5 Rainbow Resonance -> x8 Supernova Violet-Gold!
+    const isSupernova = comboStreak >= 8;
+    const isRainbow = comboStreak >= 5;
     const speedFactor = Math.max(
-      feverActive ? 0.88 : 0,
+      feverActive ? 0.92 : 0,
       this.sprintSurgeTimer > 0 ? 1.0 : Math.max(0, (runIntensity - 0.68) * 2.8),
     );
 
@@ -391,26 +413,33 @@ export class JuiceManager {
         h * 0.52,
         Math.max(w, h) * 0.72,
       );
-      const pulse = 0.78 + Math.sin(performance.now() * 0.012) * 0.22;
+      const pulse = 0.78 + Math.sin(performance.now() * 0.014) * 0.22;
       edgeGrad.addColorStop(0, 'rgba(255, 190, 20, 0)');
-      edgeGrad.addColorStop(
-        1,
-        feverActive
-          ? `rgba(255, 136, 0, ${(0.28 * speedFactor * pulse).toFixed(3)})`
-          : `rgba(255, 216, 77, ${(0.18 * speedFactor).toFixed(3)})`,
-      );
+      const edgeColor = isSupernova
+        ? `rgba(168, 85, 247, ${(0.34 * speedFactor * pulse).toFixed(3)})`
+        : isRainbow
+          ? `rgba(56, 189, 248, ${(0.3 * speedFactor * pulse).toFixed(3)})`
+          : feverActive
+            ? `rgba(255, 136, 0, ${(0.28 * speedFactor * pulse).toFixed(3)})`
+            : `rgba(255, 216, 77, ${(0.18 * speedFactor).toFixed(3)})`;
+      edgeGrad.addColorStop(1, edgeColor);
       ctx.fillStyle = edgeGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // Anime / Ring Fit radial speed lines around perimeter
-      const lineCount = feverActive ? 22 : 12;
+      const lineCount = isSupernova ? 30 : feverActive ? 22 : 12;
       const now = performance.now() * 0.008;
       ctx.save();
-      ctx.strokeStyle = feverActive
-        ? `rgba(255, 232, 117, ${(0.34 * speedFactor).toFixed(3)})`
-        : `rgba(255, 255, 255, ${(0.24 * speedFactor).toFixed(3)})`;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = isSupernova ? 3.2 : 2.5;
       for (let i = 0; i < lineCount; i++) {
+        ctx.strokeStyle = isSupernova
+          ? i % 2 === 0
+            ? `rgba(253, 224, 71, ${(0.42 * speedFactor).toFixed(3)})`
+            : `rgba(216, 180, 254, ${(0.4 * speedFactor).toFixed(3)})`
+          : isRainbow
+            ? `hsla(${(i * 36 + now * 80) % 360}, 95%, 68%, ${(0.38 * speedFactor).toFixed(3)})`
+            : feverActive
+              ? `rgba(255, 232, 117, ${(0.34 * speedFactor).toFixed(3)})`
+              : `rgba(255, 255, 255, ${(0.24 * speedFactor).toFixed(3)})`;
         const angle = (i / lineCount) * Math.PI * 2 + Math.sin(now + i) * 0.04;
         const innerR = Math.min(w, h) * (0.4 + ((i * 37) % 10) * 0.014);
         const outerR = Math.max(w, h) * 0.78;

@@ -9,7 +9,9 @@ export interface MotionInputSnapshot {
   jumpTriggered: boolean;
   squatTriggered: boolean;
   stepDelta: number;
-  runIntensity: number; // 0..1 with 0.6s inertia decay
+  runIntensity: number; // 0..1 with 0.6s inertia decay (driven by both arm & leg swing speed)
+  armSwingSpeed?: number; // 0..1 live arm-pump velocity
+  legSwingSpeed?: number; // 0..1 live leg-drive velocity
   safetyWarning: boolean;
   safetyReason: string;
   cameraActive: boolean;
@@ -47,7 +49,7 @@ const CALIBRATION_DURATION_SEC = 3.0;
  * Features:
  * - 3-second standing height auto-calibration (shoulder/hip/torso baseline)
  * - Relative torso-ratio hysteresis for Jump & Squat + 250ms landing cooldown
- * - Alternating knee-lift & shoulder-rhythm run cadence + 0.6s inertia buffer
+ * - Dual Arm-Swing + Leg-Drive velocity tracking + alternating cadence + 0.6s inertia buffer
  * - 3-lane mirrored horizontal tracking with Classroom Narrow Mode lean support
  * - Safety distance & out-of-frame detection
  * - Mirrored AR skeleton mini-canvas renderer
@@ -86,11 +88,16 @@ export class PoseController {
   private safetyWarning = false;
   private safetyReason = '';
 
-  // Run cadence & 0.6s inertia
+  // Run cadence, dual arm-swing + leg-swing velocity & 0.6s inertia
   private runIntensity = 0;
+  private armSwingSpeed = 0;
+  private legSwingSpeed = 0;
   private lastStepTimestamp = 0;
   private prevKneeDiffSign = 0;
+  private prevWristDiffSign = 0;
   private prevShoulderY = 0.34;
+  private prevArmY: [number, number] | null = null; // [leftWristY, rightWristY]
+  private prevLegY: [number, number] | null = null; // [leftKneeY, rightKneeY]
   private shoulderBounceAccum = 0;
   private pendingSteps = 0;
   private jumpTriggered = false;
@@ -205,6 +212,11 @@ export class PoseController {
     this.posture = 'stand';
     this.lane = 1;
     this.runIntensity = 0;
+    this.armSwingSpeed = 0;
+    this.legSwingSpeed = 0;
+    this.prevArmY = null;
+    this.prevLegY = null;
+    this.prevWristDiffSign = 0;
     this.safetyWarning = false;
     this.unsafeFrames = 0;
     this.safeFrames = 0;
@@ -333,6 +345,8 @@ export class PoseController {
       squatTriggered: this.squatTriggered,
       stepDelta: this.pendingSteps,
       runIntensity: this.runIntensity,
+      armSwingSpeed: this.armSwingSpeed,
+      legSwingSpeed: this.legSwingSpeed,
       safetyWarning: this.safetyWarning,
       safetyReason: this.safetyReason,
       cameraActive: true,
@@ -508,38 +522,115 @@ export class PoseController {
   ): void {
     const lk = lm[25];
     const rk = lm[26];
+    const la = lm[27];
+    const ra = lm[28];
+    const lw = lm[15];
+    const rw = lm[16];
+    const le = lm[13];
+    const re = lm[14];
     const torso = this.baseline.torsoLength;
+    const safeDt = Math.max(0.016, dt);
     let stepDetected = false;
 
-    // 1. Alternating knee lift detection
-    if (lk && rk && (lk.visibility ?? 1) > 0.35 && (rk.visibility ?? 1) > 0.35) {
+    // 1. Leg Swing Velocity & Alternating Knee Lift Detection (knees + ankles)
+    let rawLegVel = 0;
+    const legVisible = Boolean(lk && rk && (lk.visibility ?? 1) > 0.3 && (rk.visibility ?? 1) > 0.3);
+    if (legVisible && lk && rk) {
       const kneeDiff = (lk.y - rk.y) / torso;
-      if (Math.abs(kneeDiff) > 0.12) {
+      if (Math.abs(kneeDiff) > 0.1) {
         const sign = kneeDiff > 0 ? 1 : -1;
         if (this.prevKneeDiffSign !== 0 && sign !== this.prevKneeDiffSign) {
           stepDetected = true;
         }
         this.prevKneeDiffSign = sign;
       }
+
+      // Combine knee + ankle vertical motion when ankles are in frame
+      const lLegY = la && (la.visibility ?? 0) > 0.3 ? (lk.y + la.y) * 0.5 : lk.y;
+      const rLegY = ra && (ra.visibility ?? 0) > 0.3 ? (rk.y + ra.y) * 0.5 : rk.y;
+      if (this.prevLegY && this.posture === 'stand') {
+        const dL = Math.min(0.28, Math.abs(lLegY - this.prevLegY[0]) / torso);
+        const dR = Math.min(0.28, Math.abs(rLegY - this.prevLegY[1]) / torso);
+        rawLegVel = (dL + dR) / (2 * safeDt);
+      }
+      this.prevLegY = [lLegY, rLegY];
+    } else {
+      this.prevLegY = null;
     }
 
-    // 2. Shoulder vertical bounce rhythm backup (works even when classroom desk hides lower knees)
+    // 2. Arm Swing Velocity & Alternating Wrist Pump Detection (wrists + elbows)
+    let rawArmVel = 0;
+    const armVisible = Boolean(lw && rw && (lw.visibility ?? 1) > 0.3 && (rw.visibility ?? 1) > 0.3);
+    if (armVisible && lw && rw) {
+      const wristDiff = (lw.y - rw.y) / torso;
+      if (Math.abs(wristDiff) > 0.12 && this.posture === 'stand') {
+        const sign = wristDiff > 0 ? 1 : -1;
+        if (this.prevWristDiffSign !== 0 && sign !== this.prevWristDiffSign) {
+          stepDetected = true;
+        }
+        this.prevWristDiffSign = sign;
+      }
+
+      const lArmY = le && (le.visibility ?? 0) > 0.3 ? lw.y * 0.72 + le.y * 0.28 : lw.y;
+      const rArmY = re && (re.visibility ?? 0) > 0.3 ? rw.y * 0.72 + re.y * 0.28 : rw.y;
+      if (this.prevArmY && this.posture === 'stand') {
+        const dL = Math.min(0.32, Math.abs(lArmY - this.prevArmY[0]) / torso);
+        const dR = Math.min(0.32, Math.abs(rArmY - this.prevArmY[1]) / torso);
+        rawArmVel = (dL + dR) / (2 * safeDt);
+      }
+      this.prevArmY = [lArmY, rArmY];
+    } else {
+      this.prevArmY = null;
+    }
+
+    // 3. Shoulder vertical bounce rhythm backup (works even behind classroom desk)
     const shoulderDelta = Math.abs(m.shoulderY - this.prevShoulderY) / torso;
     this.prevShoulderY = m.shoulderY;
-    if (this.posture === 'stand' && shoulderDelta > 0.028 && shoulderDelta < 0.18) {
+    if (this.posture === 'stand' && shoulderDelta > 0.025 && shoulderDelta < 0.18) {
       this.shoulderBounceAccum += shoulderDelta;
-      if (this.shoulderBounceAccum >= 0.11 && nowMs - this.lastStepTimestamp > 190) {
+      if (this.shoulderBounceAccum >= 0.1 && nowMs - this.lastStepTimestamp > 180) {
         stepDetected = true;
         this.shoulderBounceAccum = 0;
       }
     }
 
-    if (stepDetected && nowMs - this.lastStepTimestamp > 140) {
-      const cadenceGap = Math.max(0.15, (nowMs - this.lastStepTimestamp) / 1000);
+    // Normalize arm & leg swing speeds into smooth 0..1 telemetry (deadzone removes jitter)
+    const armTarget = Math.min(1, Math.max(0, (rawArmVel - 0.32) / 2.2));
+    const legTarget = Math.min(1, Math.max(0, (rawLegVel - 0.28) / 1.9));
+    const attack = Math.min(1, dt * 10);
+    const decay = dt / RUN_INERTIA_SECONDS;
+    this.armSwingSpeed =
+      armTarget > this.armSwingSpeed
+        ? this.armSwingSpeed + (armTarget - this.armSwingSpeed) * attack
+        : Math.max(0, this.armSwingSpeed - decay);
+    this.legSwingSpeed =
+      legTarget > this.legSwingSpeed
+        ? this.legSwingSpeed + (legTarget - this.legSwingSpeed) * attack
+        : Math.max(0, this.legSwingSpeed - decay);
+
+    // Full-Body Sprint Synergy: pumping BOTH arms AND legs faster makes the hero run noticeably faster!
+    const bothActive = this.armSwingSpeed > 0.18 && this.legSwingSpeed > 0.18;
+    const synergyMul = bothActive ? 1.25 : 1.0;
+    const limbEnergy = Math.min(
+      1,
+      (this.armSwingSpeed * 0.48 + this.legSwingSpeed * 0.52) * synergyMul,
+    );
+
+    if (stepDetected && nowMs - this.lastStepTimestamp > 130) {
+      const cadenceGap = Math.max(0.14, (nowMs - this.lastStepTimestamp) / 1000);
       this.lastStepTimestamp = nowMs;
       this.pendingSteps += 1;
-      const targetSpeed = Math.min(1, Math.max(0.45, 0.34 / cadenceGap));
-      this.runIntensity = Math.min(1, Math.max(this.runIntensity + 0.24, targetSpeed));
+      const cadenceSpeed = Math.min(1, Math.max(0.42, 0.35 / cadenceGap));
+      const targetSpeed = Math.min(1, Math.max(cadenceSpeed, limbEnergy));
+      this.runIntensity = Math.min(1, Math.max(this.runIntensity + 0.2, targetSpeed));
+    } else if (limbEnergy > 0.18) {
+      // Continuous smooth speed scaling from live arm & leg swing velocity!
+      this.lastStepTimestamp = Math.max(this.lastStepTimestamp, nowMs - 140);
+      if (limbEnergy > this.runIntensity) {
+        this.runIntensity = Math.min(1, this.runIntensity + (limbEnergy - this.runIntensity) * Math.min(1, dt * 8));
+      } else {
+        this.runIntensity = Math.max(limbEnergy, this.runIntensity - dt / RUN_INERTIA_SECONDS);
+      }
     } else {
       // Smooth 0.6-second inertia deceleration buffer (never dead-stops abruptly!)
       const sinceLastStep = (nowMs - this.lastStepTimestamp) / 1000;
@@ -652,13 +743,23 @@ export class PoseController {
         ctx.stroke();
       }
       ctx.shadowBlur = 0;
+      const fastArms = this.armSwingSpeed > 0.42;
+      const fastLegs = this.legSwingSpeed > 0.42;
       for (const idx of [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]) {
         const p = lm[idx];
         if (!p) continue;
-        ctx.fillStyle = idx === 0 ? '#fde047' : '#6ee7b7';
+        const isArm = idx >= 13 && idx <= 16;
+        const isLeg = idx >= 25 && idx <= 28;
+        const hot = (isArm && fastArms) || (isLeg && fastLegs);
+        ctx.fillStyle = idx === 0 ? '#fde047' : hot ? '#fb923c' : '#6ee7b7';
         ctx.beginPath();
-        ctx.arc((1 - p.x) * w, p.y * h, idx === 0 ? 7.5 : 3.2, 0, Math.PI * 2);
+        ctx.arc((1 - p.x) * w, p.y * h, idx === 0 ? 7.5 : hot ? 4.4 : 3.2, 0, Math.PI * 2);
         ctx.fill();
+      }
+      if (runIntensity > 0.78 && !safetyWarning) {
+        ctx.font = '900 9px "M PLUS Rounded 1c", sans-serif';
+        ctx.fillStyle = '#fde047';
+        ctx.fillText('⚡ 手腳極速衝刺!', w - 82, 14);
       }
     } else {
       this.drawSimulatedStickFigure(ctx, w, h, lane, posture, runIntensity);

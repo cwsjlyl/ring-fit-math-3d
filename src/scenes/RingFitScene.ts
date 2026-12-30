@@ -3,6 +3,7 @@ import type { LoadedAssets } from '../core/Preloader';
 import { ObjectPool } from '../core/ObjectPool';
 import type { LaneIndex, PostureState } from '../controllers/PoseController';
 import type { MathQuestion } from '../logic/MathQuizManager';
+import type { WorldThemeId } from '../logic/ProgressionManager';
 import { JuiceManager } from '../effects/JuiceManager';
 import { PlayerAvatar } from './PlayerAvatar';
 import { createProceduralTextures, type ProceduralTextureBundle } from './ProceduralTextures';
@@ -95,10 +96,11 @@ interface SkyRingItem {
 export interface SceneCallbacks {
   onCoinCollected: (pos: THREE.Vector3) => void;
   onObstacleHit: (kind: 'hurdle' | 'overhead', pos: THREE.Vector3) => void;
-  onMonsterDefeated: (method: 'jump' | 'sprint', pos: THREE.Vector3) => void;
+  onMonsterDefeated: (method: 'jump' | 'sprint' | 'blast', pos: THREE.Vector3) => void;
   onMonsterBumped: (pos: THREE.Vector3) => void;
   onSpringLaunched: (pos: THREE.Vector3) => void;
   onSkyRingCollected: (pos: THREE.Vector3) => void;
+  onRiskLaneSpawned: (lane: LaneIndex) => void;
   onGateEntered: (question: MathQuestion, chosenLane: LaneIndex, pos: THREE.Vector3) => void;
   onQuizGateSpawned: (question: MathQuestion) => void;
   onPreQuizClearNotice: () => void;
@@ -112,16 +114,66 @@ const BOULDER_COUNT = 30;
 const COIN_POOL_SIZE = 72;
 const TRACK_LENGTH = 176;
 
-/**
- * High-Craft Sunlit Ring-Fit-Inspired Fantasy Canyon 3D Scene:
- * - Organic curved root-flared trees w/ procedural bark bump maps + multi-dome
- *   puffy canopies shaded with sunlit lime, autumn orange & coral red gradients
- * - Flowering roadside bushes, jagged mossy cliff boulders & beveled wooden crates
- * - Ancient Stone Ruin Watchtowers (ivy vines, wooden scaffolding, ropes, waving orange flags)
- * - Glowing Landmark Lantern Pillars (dark metal base + floating white energy ring)
- * - Shimmering turquoise river w/ foam banks flowing from a distant cascading waterfall
- * - Floating fantasy sky islands + Track Monster battles + Golden Spring High-Jump Pads & Sky Rings
- */
+const WORLD_PALETTES: Record<
+  WorldThemeId,
+  {
+    skyTop: number;
+    skyMid: number;
+    skyHorizon: number;
+    fog: number;
+    meadow: number;
+    sun: number;
+    riverDeep: number;
+    riverMid: number;
+    riverFoam: number;
+  }
+> = {
+  canyon: {
+    skyTop: 0x168aad,
+    skyMid: 0x66d2ff,
+    skyHorizon: 0xfff2c6,
+    fog: 0x9be2ff,
+    meadow: 0x59ba47,
+    sun: 0xfff4d2,
+    riverDeep: 0x0284c7,
+    riverMid: 0x22d3ee,
+    riverFoam: 0xf0f9ff,
+  },
+  glacier: {
+    skyTop: 0x1d4ed8,
+    skyMid: 0x93c5fd,
+    skyHorizon: 0xe0f2fe,
+    fog: 0xcbeafe,
+    meadow: 0xdbeafe,
+    sun: 0xf0f9ff,
+    riverDeep: 0x0369a1,
+    riverMid: 0x7dd3fc,
+    riverFoam: 0xffffff,
+  },
+  volcano: {
+    skyTop: 0x450a0a,
+    skyMid: 0xc2410c,
+    skyHorizon: 0xfdba74,
+    fog: 0xfb923c,
+    meadow: 0x573b2c,
+    sun: 0xffd199,
+    riverDeep: 0xdc2626,
+    riverMid: 0xf97316,
+    riverFoam: 0xfef08a,
+  },
+  galaxy: {
+    skyTop: 0x090d24,
+    skyMid: 0x312e81,
+    skyHorizon: 0x7c3aed,
+    fog: 0x4338ca,
+    meadow: 0x1e1b4b,
+    sun: 0xe0e7ff,
+    riverDeep: 0x4f46e5,
+    riverMid: 0x38bdf8,
+    riverFoam: 0xf0abfc,
+  },
+};
+
 export class RingFitScene {
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
@@ -134,6 +186,21 @@ export class RingFitScene {
   private readonly textures: ProceduralTextureBundle;
   private readonly baseCamPos = new THREE.Vector3(0, 4.35, 7.55);
   private readonly camLookAt = new THREE.Vector3(0, 1.48, -14);
+
+  // World theme dynamic handles (Canyon / Glacier / Volcano / Galaxy)
+  private readonly skyUniforms = {
+    uTopColor: { value: new THREE.Color(0x168aad) },
+    uMidColor: { value: new THREE.Color(0x66d2ff) },
+    uHorizonColor: { value: new THREE.Color(0xfff2c6) },
+  };
+  private readonly riverUniforms = {
+    uTime: { value: 0 },
+    uDeep: { value: new THREE.Color(0x0284c7) },
+    uTurquoise: { value: new THREE.Color(0x22d3ee) },
+    uFoam: { value: new THREE.Color(0xf0f9ff) },
+  };
+  private meadowMat!: THREE.MeshStandardMaterial;
+  private sunLight!: THREE.DirectionalLight;
 
   // Scenery scrolling & InstancedMesh handles
   private readonly trackTiles: THREE.Group[] = [];
@@ -164,7 +231,6 @@ export class RingFitScene {
 
   private readonly coinInst: THREE.InstancedMesh;
   private readonly coins: CoinData[] = [];
-  private readonly riverUniforms = { uTime: { value: 0 } };
 
   // Object Pools
   private readonly hurdlePool: ObjectPool<ObstacleItem>;
@@ -175,15 +241,34 @@ export class RingFitScene {
   private readonly gatePool: ObjectPool<ActiveQuizGate>;
   private activeGate: ActiveQuizGate | null = null;
 
+  // #3 Ring Blast 3D Shockwave + #4 Risk-Reward Bonus Lane Carpet + #7 Ghost Runner
+  private readonly ringBlastMesh: THREE.Mesh;
+  private ringBlastActive = false;
+  private ringBlastZ = 0;
+
+  private readonly riskCarpetMesh: THREE.Mesh;
+  private riskCarpetActive = false;
+  private riskCarpetZ = 40;
+  private riskSpawnTimer = 11.5;
+
+  private readonly ghostGroup = new THREE.Group();
+  private readonly ghostMat: THREE.MeshBasicMaterial;
+
   // Forgiving 280-300ms webcam action input buffers
   private jumpBufferSec = 0;
   private squatBufferSec = 0;
 
-  // Boss ("懶惰數字獸" Lazy Number Beast)
+  // #6 Multi-Phase Interactive 3-HP Boss ("懶惰數字獸") + Boss Projectile
   private readonly bossGroup = new THREE.Group();
   private readonly bossShield: THREE.Mesh;
   private readonly bossLeftArm = new THREE.Group();
   private readonly bossRightArm = new THREE.Group();
+  private readonly bossShotMesh: THREE.Mesh;
+  private bossShotActive = false;
+  private bossShotZ = 0;
+  private bossRecoilTimer = 0;
+  private bossDodgeTimer = 0;
+  private bossDodgeAttackCooldown = 0;
   private bossVisible = false;
   private bossFlyingAway = false;
   private bossFlyVel = new THREE.Vector3();
@@ -366,16 +451,161 @@ export class RingFitScene {
     this.player = new PlayerAvatar(assets.models.player);
     this.scene.add(this.player.root);
 
-    // 7. Original Humorous 3D Boss ("懶惰數字獸")
+    // #3 Ring Blast Expanding 3D Shockwave Mesh
+    this.ringBlastMesh = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(2.6, 0.24, 10, 32)),
+      this.track(
+        new THREE.MeshBasicMaterial({
+          color: 0xffd166,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      ),
+    );
+    this.ringBlastMesh.visible = false;
+    this.scene.add(this.ringBlastMesh);
+
+    // #4 Risk-Reward Golden Bonus Lane Shimmer Carpet
+    this.riskCarpetMesh = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(2.15, 22)),
+      this.track(
+        new THREE.MeshBasicMaterial({
+          color: 0xfacc15,
+          transparent: true,
+          opacity: 0.36,
+          depthWrite: false,
+        }),
+      ),
+    );
+    this.riskCarpetMesh.rotation.x = -Math.PI * 0.5;
+    this.riskCarpetMesh.visible = false;
+    this.scene.add(this.riskCarpetMesh);
+
+    // #7 Translucent Cyan 3D Ghost Runner (Personal Best Racer!)
+    this.ghostMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const ghostBody = new THREE.Mesh(this.track(new THREE.CapsuleGeometry(0.26, 0.72, 6, 12)), this.ghostMat);
+    ghostBody.position.y = 0.95;
+    const ghostHead = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.22, 12, 10)), this.ghostMat);
+    ghostHead.position.y = 1.68;
+    const ghostHalo = new THREE.Mesh(this.track(new THREE.TorusGeometry(0.45, 0.04, 8, 20)), this.ghostMat);
+    ghostHalo.rotation.x = Math.PI * 0.5;
+    ghostHalo.position.y = 0.12;
+    this.ghostGroup.add(ghostBody, ghostHead, ghostHalo);
+    this.ghostGroup.visible = false;
+    this.scene.add(this.ghostGroup);
+
+    // 7. Original Humorous 3D Multi-Phase Boss ("懶惰數字獸") + Golden Attack Ring Projectile
     this.bossShield = this.buildLazyNumberBoss(assets.models.boss?.scene);
     this.scene.add(this.bossGroup);
     this.bossGroup.visible = false;
+
+    this.bossShotMesh = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(1.1, 0.16, 10, 24)),
+      this.track(
+        new THREE.MeshBasicMaterial({
+          color: 0xffe600,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+        }),
+      ),
+    );
+    this.bossShotMesh.visible = false;
+    this.scene.add(this.bossShotMesh);
 
     // Seed decorative coin ribbons
     this.spawnCoinRibbon(1, -18, 5);
     this.spawnCoinRibbon(0, -38, 4);
     this.spawnCoinRibbon(2, -56, 4);
     this.syncCoinsInstanceBuffer(0);
+  }
+
+  public applyWorldTheme(worldId: WorldThemeId): void {
+    const pal = WORLD_PALETTES[worldId] ?? WORLD_PALETTES.canyon;
+    this.skyUniforms.uTopColor.value.setHex(pal.skyTop);
+    this.skyUniforms.uMidColor.value.setHex(pal.skyMid);
+    this.skyUniforms.uHorizonColor.value.setHex(pal.skyHorizon);
+    this.riverUniforms.uDeep.value.setHex(pal.riverDeep);
+    this.riverUniforms.uTurquoise.value.setHex(pal.riverMid);
+    this.riverUniforms.uFoam.value.setHex(pal.riverFoam);
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.color.setHex(pal.fog);
+    }
+    if (this.meadowMat) {
+      this.meadowMat.color.setHex(pal.meadow);
+    }
+    if (this.sunLight) {
+      this.sunLight.color.setHex(pal.sun);
+    }
+  }
+
+  public fireRingBlast(): void {
+    if (this.ringBlastActive) return;
+    this.ringBlastActive = true;
+    this.ringBlastZ = 0;
+    this.ringBlastMesh.visible = true;
+    this.ringBlastMesh.position.set(0, 1.4, 0);
+    this.ringBlastMesh.scale.setScalar(0.5);
+    this.juice.triggerRingBlast(new THREE.Vector3(this.player.root.position.x, 1.4, -1));
+  }
+
+  public triggerBossHitProjectile(bossRemainingHp: number): void {
+    if (!this.bossVisible) return;
+    this.bossShotActive = true;
+    this.bossShotZ = 0;
+    this.bossShotMesh.visible = true;
+    this.bossShotMesh.position.set(this.player.root.position.x, 1.8, 0);
+    this.bossRecoilTimer = 0.65;
+    if (bossRemainingHp <= 0) {
+      this.launchBossIntoSky();
+    } else {
+      // Multi-phase Boss enters angry Dodge Phase (throws boulder + sleepy beam!)
+      this.bossDodgeTimer = 3.8;
+      this.bossDodgeAttackCooldown = 0.6;
+      this.bossUltimateSpawned = false;
+    }
+  }
+
+  public updateGhostRunner(visible: boolean, deltaDist: number, ghostLane: LaneIndex): void {
+    if (!visible || Math.abs(deltaDist) > 48) {
+      this.ghostGroup.visible = false;
+      return;
+    }
+    this.ghostGroup.visible = true;
+    const targetZ = -deltaDist; // Positive deltaDist means Ghost is ahead (-Z)
+    this.ghostGroup.position.x += (LANE_X[ghostLane] - this.ghostGroup.position.x) * 0.14;
+    this.ghostGroup.position.z += (targetZ - this.ghostGroup.position.z) * 0.2;
+    this.ghostGroup.position.y = Math.abs(Math.sin(performance.now() * 0.012)) * 0.14;
+  }
+
+  public spawnRiskRewardLane(lane?: LaneIndex): LaneIndex {
+    const picked = lane ?? (Math.floor(Math.random() * 3) as LaneIndex);
+    this.riskCarpetActive = true;
+    this.riskCarpetZ = -66;
+    this.riskCarpetMesh.visible = true;
+    this.riskCarpetMesh.position.set(LANE_X[picked], 0.03, this.riskCarpetZ);
+
+    // Risk-Reward gauntlet: Hurdle + Triple Coin Ribbon + Track Monster + High-Jump Spring Pad!
+    const h = this.hurdlePool.acquire();
+    h.lane = picked;
+    h.z = -58;
+    h.group.position.set(LANE_X[picked], 0, h.z);
+    this.spawnCoinRibbon(picked, -58, 6, 2.2);
+    this.spawnMonsterNow(picked, -67);
+    this.spawnSpringHighJumpNow(picked, -75);
+
+    this.callbacks.onRiskLaneSpawned(picked);
+    return picked;
   }
 
   public resize(): void {
@@ -396,6 +626,17 @@ export class RingFitScene {
     this.skyRingPool.releaseAll();
     this.gatePool.releaseAll();
     this.activeGate = null;
+
+    this.ringBlastActive = false;
+    this.ringBlastMesh.visible = false;
+    this.riskCarpetActive = false;
+    this.riskCarpetMesh.visible = false;
+    this.riskSpawnTimer = 11.5;
+    this.ghostGroup.visible = false;
+    this.bossShotActive = false;
+    this.bossShotMesh.visible = false;
+    this.bossRecoilTimer = 0;
+    this.bossDodgeTimer = 0;
 
     for (const c of this.coins) c.active = false;
     this.spawnCoinRibbon(1, -20, 5);
@@ -515,6 +756,7 @@ export class RingFitScene {
     isBossActive: boolean,
     bossCharge: number,
     allowProgress: boolean,
+    comboStreak = 0,
   ): { distanceDelta: number } {
     this.riverUniforms.uTime.value += dt;
     this.jumpBufferSec = Math.max(0, this.jumpBufferSec - dt);
@@ -530,6 +772,7 @@ export class RingFitScene {
       this.player.root.position,
       runIntensity,
       feverActive,
+      comboStreak,
     );
     this.camera.lookAt(this.camLookAt);
 
@@ -542,11 +785,13 @@ export class RingFitScene {
     }
 
     const surgeMul = this.juice.getSprintSurgeMultiplier();
-    const feverMul = feverActive ? 1.2 : 1.0;
+    const feverMul = comboStreak >= 8 ? 1.32 : feverActive ? 1.2 : 1.0;
     const readingGate =
       this.activeGate && !this.activeGate.resolved && this.activeGate.z > -48 && this.activeGate.z < -4;
     const focusSlowMul = readingGate ? 0.74 : 1.0;
-    const worldSpeed = (5.0 + runIntensity * 16.5) * surgeMul * feverMul * focusSlowMul;
+    // Dynamic arm+leg velocity curve: faster pumping noticeably boosts forward sprint speed!
+    const speedCurve = Math.pow(Math.max(0, Math.min(1, runIntensity)), 1.12);
+    const worldSpeed = (3.8 + speedCurve * 22.8) * surgeMul * feverMul * focusSlowMul;
     const distanceDelta = worldSpeed * dt;
 
     // 1. Update player avatar & lane position
@@ -554,7 +799,6 @@ export class RingFitScene {
     this.player.update(dt, targetX, posture, runIntensity, feverActive);
     const pPos = this.player.root.position;
 
-    // Athletic foot dust, sweat droplets, & Fever flames
     if (runIntensity > 0.25 && !this.player.isJumping()) {
       this.dustTimer -= dt;
       if (this.dustTimer <= 0) {
@@ -577,13 +821,20 @@ export class RingFitScene {
       }
     }
 
-    // 2. Scroll sunlit canyon track, ruins, pillars, crates, trees, bushes, boulders & clouds
-    this.scrollEnvironment(dt, worldSpeed);
+    // 2. Scroll sunlit canyon track, ruins, pillars (x5 Rainbow glow!), crates, trees, bushes, boulders & clouds
+    this.scrollEnvironment(dt, worldSpeed, comboStreak);
 
-    // 3. Quiz Sprint Zone & 5-Second Pre-Question Obstacle Clearing!
+    // 3. Quiz Sprint Zone, Multi-Phase Boss Dodge Attacks & 5-Second Pre-Question Obstacle Clearing!
     if (!this.activeGate) {
       if (isBossActive && !this.bossFlyingAway) {
-        if (bossCharge >= 100 && !this.bossUltimateSpawned) {
+        if (this.bossDodgeTimer > 0) {
+          this.bossDodgeTimer = Math.max(0, this.bossDodgeTimer - dt);
+          this.bossDodgeAttackCooldown -= dt;
+          if (this.bossDodgeAttackCooldown <= 0) {
+            this.bossDodgeAttackCooldown = 1.5;
+            this.spawnRandomObstacle();
+          }
+        } else if (bossCharge >= 100 && !this.bossUltimateSpawned) {
           this.bossUltimateSpawned = true;
           this.spawnQuizGateNow(true, -52);
         }
@@ -600,7 +851,7 @@ export class RingFitScene {
       }
     }
 
-    // 4. Spawn & update obstacles, track monsters & high-jump spring pads
+    // 4. Spawn & update obstacles, track monsters, spring pads & Risk-Reward Golden Lane
     const canSpawnObstacles = !this.preQuizCleared && !this.activeGate && !isBossActive;
     if (canSpawnObstacles) {
       this.obstacleSpawnTimer -= dt;
@@ -620,7 +871,57 @@ export class RingFitScene {
         const sLane = Math.floor(Math.random() * 3) as LaneIndex;
         this.spawnSpringHighJumpNow(sLane, -76);
       }
+      this.riskSpawnTimer -= dt;
+      if (this.riskSpawnTimer <= 0) {
+        this.riskSpawnTimer = 14.5;
+        this.spawnRiskRewardLane();
+      }
     }
+
+    if (this.riskCarpetActive) {
+      this.riskCarpetZ += worldSpeed * dt;
+      this.riskCarpetMesh.position.z = this.riskCarpetZ;
+      if (this.riskCarpetZ > 22) {
+        this.riskCarpetActive = false;
+        this.riskCarpetMesh.visible = false;
+      }
+    }
+
+    // #3 Ring Blast Expanding Shockwave sweeps obstacles & monsters!
+    if (this.ringBlastActive) {
+      this.ringBlastZ -= dt * 52;
+      this.ringBlastMesh.position.z = this.ringBlastZ;
+      const s = 0.6 + Math.min(2.1, Math.abs(this.ringBlastZ) * 0.045);
+      this.ringBlastMesh.scale.set(s, s * 0.65, 1);
+
+      this.hurdlePool.forEachActive((obs) => {
+        if (Math.abs(obs.z - this.ringBlastZ) < 3.5) {
+          this.juice.spawnCoinBurst(obs.group.position.clone());
+          this.hurdlePool.release(obs);
+        }
+      });
+      this.overheadPool.forEachActive((obs) => {
+        if (Math.abs(obs.z - this.ringBlastZ) < 3.5) {
+          this.juice.spawnCoinBurst(obs.group.position.clone());
+          this.overheadPool.release(obs);
+        }
+      });
+      this.monsterPool.forEachActive((m) => {
+        if (!m.defeated && Math.abs(m.z - this.ringBlastZ) < 4.0) {
+          m.defeated = true;
+          m.flyVel.set((Math.random() - 0.5) * 10, 20, -24);
+          const hitPos = m.group.position.clone().add(new THREE.Vector3(0, 1.0, 0));
+          this.juice.triggerMonsterSmash(hitPos);
+          this.callbacks.onMonsterDefeated('blast', hitPos);
+        }
+      });
+
+      if (this.ringBlastZ < -78) {
+        this.ringBlastActive = false;
+        this.ringBlastMesh.visible = false;
+      }
+    }
+
     this.updateObstacles(dt, worldSpeed, lane, posture);
     this.updateTrackMonsters(dt, worldSpeed, lane, runIntensity, feverActive);
     this.updateSpringsAndSkyRings(dt, worldSpeed, lane);
@@ -638,7 +939,7 @@ export class RingFitScene {
     // 6. Update Active Rainbow Answer Gate
     this.updateActiveGate(dt, worldSpeed, lane, pPos);
 
-    // 7. Update Boss
+    // 7. Update Multi-Phase Boss & Attack Projectile
     this.updateBoss(dt, bossCharge);
 
     this.renderer.render(this.scene, this.camera);
@@ -651,11 +952,7 @@ export class RingFitScene {
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         depthWrite: false,
-        uniforms: {
-          uTopColor: { value: new THREE.Color(0x168aad) },
-          uMidColor: { value: new THREE.Color(0x66d2ff) },
-          uHorizonColor: { value: new THREE.Color(0xfff2c6) },
-        },
+        uniforms: this.skyUniforms,
         vertexShader: `
           varying vec3 vWorldPos;
           void main() {
@@ -709,42 +1006,34 @@ export class RingFitScene {
       this.scene.add(cg);
     }
 
-    // Warm sunlit Hemisphere + Crisp Real-Time Shadow Directional Sun
     const hemi = new THREE.HemisphereLight(0xbbeeff, 0x5fb848, 0.96);
     this.scene.add(hemi);
 
-    const sunLight = new THREE.DirectionalLight(0xfff4d2, 2.15);
-    sunLight.position.set(18, 30, 14);
-    sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(1024, 1024);
-    sunLight.shadow.camera.near = 2;
-    sunLight.shadow.camera.far = 96;
-    sunLight.shadow.camera.left = -20;
-    sunLight.shadow.camera.right = 20;
-    sunLight.shadow.camera.top = 28;
-    sunLight.shadow.camera.bottom = -20;
-    sunLight.shadow.bias = -0.0005;
-    this.scene.add(sunLight);
+    this.sunLight = new THREE.DirectionalLight(0xfff4d2, 2.15);
+    this.sunLight.position.set(18, 30, 14);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 2;
+    this.sunLight.shadow.camera.far = 96;
+    this.sunLight.shadow.camera.left = -20;
+    this.sunLight.shadow.camera.right = 20;
+    this.sunLight.shadow.camera.top = 28;
+    this.sunLight.shadow.camera.bottom = -20;
+    this.sunLight.shadow.bias = -0.0005;
+    this.scene.add(this.sunLight);
   }
 
   private buildCanyonAndTrack(): void {
-    // Lush sunlit meadow floor
-    const meadowMat = this.track(new THREE.MeshStandardMaterial({ color: 0x59ba47, roughness: 0.92 }));
-    const meadow = new THREE.Mesh(this.track(new THREE.PlaneGeometry(260, 270)), meadowMat);
+    this.meadowMat = this.track(new THREE.MeshStandardMaterial({ color: 0x59ba47, roughness: 0.92 }));
+    const meadow = new THREE.Mesh(this.track(new THREE.PlaneGeometry(260, 270)), this.meadowMat);
     meadow.rotation.x = -Math.PI * 0.5;
     meadow.position.set(0, -0.15, -78);
     meadow.receiveShadow = true;
     this.scene.add(meadow);
 
-    // Shimmering Turquoise River with White Foam Bank Edges leading to the Distant Waterfall
     const riverMat = this.track(
       new THREE.ShaderMaterial({
-        uniforms: {
-          uTime: this.riverUniforms.uTime,
-          uDeep: { value: new THREE.Color(0x0284c7) },
-          uTurquoise: { value: new THREE.Color(0x22d3ee) },
-          uFoam: { value: new THREE.Color(0xf0f9ff) },
-        },
+        uniforms: this.riverUniforms,
         vertexShader: `
           varying vec2 vUv;
           void main() {
@@ -1413,7 +1702,7 @@ export class RingFitScene {
     return shield;
   }
 
-  private scrollEnvironment(dt: number, worldSpeed: number): void {
+  private scrollEnvironment(dt: number, worldSpeed: number, comboStreak = 0): void {
     const dz = worldSpeed * dt;
     const tileLen = 16;
     const totalLen = this.trackTiles.length * tileLen;
@@ -1432,15 +1721,29 @@ export class RingFitScene {
       }
     }
 
-    // Animate fluttering orange watchtower pennants & floating glowing landmark energy rings!
+    // Animate fluttering watchtower pennants & landmark energy rings (Rainbow glow at x5+ combo!)
     const now = performance.now() * 0.004;
     for (const f of this.archAnim.flags) {
       f.mesh.rotation.y = Math.sin(now * 2.2 + f.phase) * 0.32;
       f.mesh.rotation.z = Math.cos(now * 1.6 + f.phase) * 0.08;
     }
+    const rainbowPillars = comboStreak >= 5;
     for (const r of this.archAnim.rings) {
-      r.mesh.rotation.y += dt * 1.9;
+      r.mesh.rotation.y += dt * (rainbowPillars ? 4.2 : 1.9);
       r.mesh.position.y = r.baseY + Math.sin(now + r.phase) * 0.16;
+      r.mesh.scale.setScalar(rainbowPillars ? 1.25 + Math.sin(now * 3 + r.phase) * 0.12 : 1.0);
+      r.mesh.traverse((child) => {
+        const mesh = child as THREE.Mesh;
+        if (mesh.isMesh && mesh.material instanceof THREE.MeshStandardMaterial) {
+          if (rainbowPillars) {
+            mesh.material.emissive.setHSL(((now * 0.22 + r.phase * 0.15) % 1), 0.95, 0.58);
+            mesh.material.emissiveIntensity = 2.4;
+          } else {
+            mesh.material.emissive.setHex(0xe0f7ff);
+            mesh.material.emissiveIntensity = 1.85;
+          }
+        }
+      });
     }
 
     for (const c of this.clouds) {
@@ -1616,9 +1919,7 @@ export class RingFitScene {
       const hitPos = new THREE.Vector3(playerPos.x, 1.8, 0);
       this.callbacks.onGateEntered(question, playerLane, hitPos);
 
-      if (question.isBossUltimate && playerLane === question.correctLane && this.bossVisible) {
-        this.launchBossIntoSky();
-      } else if (question.isBossUltimate && playerLane !== question.correctLane) {
+      if (question.isBossUltimate && playerLane !== question.correctLane) {
         this.bossUltimateSpawned = false;
       }
     }
@@ -1641,6 +1942,18 @@ export class RingFitScene {
   }
 
   private updateBoss(dt: number, bossCharge: number): void {
+    if (this.bossShotActive) {
+      this.bossShotZ -= dt * 44;
+      this.bossShotMesh.position.z = this.bossShotZ;
+      this.bossShotMesh.position.x += (this.bossGroup.position.x - this.bossShotMesh.position.x) * Math.min(1, dt * 8);
+      this.bossShotMesh.rotation.z += dt * 10;
+      if (this.bossShotZ <= this.bossGroup.position.z) {
+        this.bossShotActive = false;
+        this.bossShotMesh.visible = false;
+        this.juice.spawnGateConfetti(this.bossGroup.position.clone().add(new THREE.Vector3(0, 2.4, 0)));
+      }
+    }
+
     if (!this.bossVisible) return;
 
     if (this.bossFlyingAway) {
@@ -1653,9 +1966,13 @@ export class RingFitScene {
       return;
     }
 
+    if (this.bossRecoilTimer > 0) {
+      this.bossRecoilTimer = Math.max(0, this.bossRecoilTimer - dt);
+    }
+
     const t = performance.now() * 0.004;
     this.bossGroup.position.z += (this.bossBaseZ - this.bossGroup.position.z) * Math.min(1, dt * 2.5);
-    this.bossGroup.position.x = Math.sin(t * 0.8) * 1.9;
+    this.bossGroup.position.x = Math.sin(t * 0.8) * 1.9 + (this.bossRecoilTimer > 0 ? Math.sin(t * 32) * 0.65 : 0);
     this.bossGroup.position.y = Math.abs(Math.sin(t * 1.5)) * 0.65;
     this.bossLeftArm.rotation.z = Math.sin(t * 2.4) * 0.55;
     this.bossRightArm.rotation.z = -Math.sin(t * 2.4) * 0.55;

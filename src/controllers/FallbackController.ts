@@ -24,6 +24,7 @@ export class FallbackController {
   private pendingJump = false;
   private pendingSquat = false;
   private pendingSteps = 0;
+  private pendingRingBlast = false;
   private simulatedSafetyWarning = false;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
@@ -73,7 +74,18 @@ export class FallbackController {
     this.pendingJump = false;
     this.pendingSquat = false;
     this.pendingSteps = 0;
+    this.pendingRingBlast = false;
     this.simulatedSafetyWarning = false;
+  }
+
+  public triggerRingBlast(): void {
+    this.pendingRingBlast = true;
+  }
+
+  public consumeRingBlastRequest(): boolean {
+    if (!this.pendingRingBlast) return false;
+    this.pendingRingBlast = false;
+    return true;
   }
 
   public setLane(target: LaneIndex): void {
@@ -105,8 +117,8 @@ export class FallbackController {
   }
 
   public pumpRun(): void {
-    this.runIntensity = Math.min(1, Math.max(0.75, this.runIntensity + 0.25));
-    this.manualBoostTimer = 0.45;
+    this.runIntensity = Math.min(1, Math.max(0.76, this.runIntensity + 0.14));
+    this.manualBoostTimer = 0.65;
     this.pendingSteps += 1;
   }
 
@@ -134,7 +146,7 @@ export class FallbackController {
     if (this.manualBoostTimer > 0) {
       this.manualBoostTimer = Math.max(0, this.manualBoostTimer - dt);
     } else {
-      const targetFloor = this.autoJog ? 0.62 : 0;
+      const targetFloor = this.autoJog ? 0.58 : 0;
       if (this.runIntensity > targetFloor) {
         this.runIntensity = Math.max(targetFloor, this.runIntensity - dt / RUN_INERTIA_SEC);
       } else if (this.runIntensity < targetFloor) {
@@ -144,7 +156,7 @@ export class FallbackController {
 
     // Accumulate realistic rhythmic steps when auto-jogging or sprinting
     if (this.runIntensity > 0.15 && this.posture !== 'jump') {
-      const stepsPerSec = 1.6 + this.runIntensity * 2.2;
+      const stepsPerSec = 1.6 + this.runIntensity * 2.6;
       this.stepAccum += dt * stepsPerSec;
       while (this.stepAccum >= 1) {
         this.stepAccum -= 1;
@@ -159,6 +171,8 @@ export class FallbackController {
       squatTriggered: this.pendingSquat,
       stepDelta: this.pendingSteps,
       runIntensity: this.runIntensity,
+      armSwingSpeed: this.runIntensity,
+      legSwingSpeed: this.runIntensity,
       safetyWarning: this.simulatedSafetyWarning,
       safetyReason: this.simulatedSafetyWarning ? '請退後一步回到安全綠圈內！' : '',
       cameraActive: false,
@@ -201,6 +215,9 @@ export class FallbackController {
       case 'ShiftRight':
       case 'KeyJ':
         this.pumpRun();
+        break;
+      case 'KeyE':
+        if (!e.repeat) this.triggerRingBlast();
         break;
     }
   }

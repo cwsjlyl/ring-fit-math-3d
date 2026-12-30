@@ -13,7 +13,10 @@ export type SfxName =
   | 'victory'
   | 'tick'
   | 'go'
-  | 'bump';
+  | 'bump'
+  | 'ring_blast'
+  | 'supernova'
+  | 'shop_buy';
 
 const PENTATONIC_RATIOS = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2, 9 / 4, 5 / 2];
 
@@ -207,6 +210,25 @@ export class AudioManager {
       case 'bump':
         this.synthSweep(now, 170, 75, 0.16, 'sawtooth', 0.24);
         break;
+      case 'ring_blast':
+        this.synthSweep(now, 150, 920, 0.34, 'sawtooth', 0.28);
+        this.synthSweep(now + 0.04, 320, 1480, 0.38, 'triangle', 0.34);
+        this.synthTone(now + 0.12, 1046.5, 0.32, 'sine', 0.28);
+        this.synthTone(now + 0.18, 1567.98, 0.35, 'triangle', 0.24);
+        break;
+      case 'supernova': {
+        const chord = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98];
+        chord.forEach((f, i) => {
+          this.synthTone(now + i * 0.045, f, 0.36, 'triangle', 0.26);
+          this.synthTone(now + i * 0.045, f * 1.5, 0.28, 'sine', 0.12);
+        });
+        break;
+      }
+      case 'shop_buy':
+        this.synthTone(now, 783.99, 0.1, 'triangle', 0.28);
+        this.synthTone(now + 0.07, 1046.5, 0.14, 'triangle', 0.3);
+        this.synthTone(now + 0.14, 1567.98, 0.22, 'sine', 0.25);
+        break;
     }
   }
 
@@ -299,11 +321,22 @@ export class AudioManager {
    * Lightweight energetic synth beat during active runs that speeds up
    * and shifts into a bright sparkling arpeggio during Fever Mode (3+ combo).
    */
-  public tickMusic(dt: number, active: boolean, feverActive: boolean, runIntensity: number): void {
+  public tickMusic(
+    dt: number,
+    active: boolean,
+    feverActive: boolean,
+    runIntensity: number,
+    comboStreak = 0,
+  ): void {
     if (!active || this.muted || !this.ctx || !this.masterGain || this.ctx.state !== 'running') {
       return;
     }
-    const interval = feverActive ? 0.21 : Math.max(0.28, 0.42 - runIntensity * 0.11);
+    const interval =
+      comboStreak >= 8
+        ? 0.17
+        : feverActive
+          ? 0.21
+          : Math.max(0.28, 0.42 - runIntensity * 0.11);
     this.musicTimer -= dt;
     if (this.musicTimer > 0) return;
     this.musicTimer = interval;
@@ -318,10 +351,16 @@ export class AudioManager {
       : [130.81, 130.81, 164.81, 196.0, 146.83, 146.83, 196.0, 164.81];
     this.synthTone(now, bassPattern[step], 0.11, 'triangle', feverActive ? 0.095 : 0.065);
 
-    // Sparkling athletic marimba melody on Fever Mode
+    // Sparkling athletic marimba melody on Fever / Rainbow (x5) / Supernova (x8)
     if (feverActive) {
       const sparkle = [523.25, 659.25, 783.99, 1046.5, 880.0, 783.99, 659.25, 783.99];
       this.synthTone(now, sparkle[step], 0.12, 'sine', 0.075);
+      if (comboStreak >= 5) {
+        this.synthTone(now + 0.02, sparkle[step] * 1.5, 0.1, 'triangle', 0.05);
+      }
+      if (comboStreak >= 8 && step % 2 === 0) {
+        this.synthTone(now + 0.04, sparkle[step] * 2, 0.09, 'sine', 0.045);
+      }
     } else if (step % 2 === 0 && runIntensity > 0.3) {
       const light = [392.0, 440.0, 523.25, 440.0];
       this.synthTone(now, light[(step / 2) % light.length], 0.09, 'sine', 0.045);

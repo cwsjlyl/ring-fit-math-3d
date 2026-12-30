@@ -2,6 +2,16 @@ import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { PostureState } from '../controllers/PoseController';
 
+export type FlameThemeId = 'classic' | 'lightning' | 'rainbow' | 'galaxy';
+export type GearId = 'none' | 'dino' | 'crown' | 'cape';
+export type ShoeId = 'classic' | 'goldstar' | 'neon';
+
+export interface AvatarCosmetics {
+  flame: FlameThemeId;
+  gear: GearId;
+  shoe: ShoeId;
+}
+
 interface HairEmber {
   mesh: THREE.Mesh;
   pos: THREE.Vector3;
@@ -10,15 +20,49 @@ interface HairEmber {
   life: number;
 }
 
+const FLAME_THEMES: Record<
+  FlameThemeId,
+  { core: THREE.Color; mid: THREE.Color; tip: THREE.Color; headband: number; ember: number }
+> = {
+  classic: {
+    core: new THREE.Color(0xfff07a),
+    mid: new THREE.Color(0xff8414),
+    tip: new THREE.Color(0xf22e0d),
+    headband: 0xff7315,
+    ember: 0xffb703,
+  },
+  lightning: {
+    core: new THREE.Color(0xecfeff),
+    mid: new THREE.Color(0x38bdf8),
+    tip: new THREE.Color(0x2563eb),
+    headband: 0x0ea5e9,
+    ember: 0x7dd3fc,
+  },
+  rainbow: {
+    core: new THREE.Color(0xfef08a),
+    mid: new THREE.Color(0x34d399),
+    tip: new THREE.Color(0xec4899),
+    headband: 0xf43f5e,
+    ember: 0xfde047,
+  },
+  galaxy: {
+    core: new THREE.Color(0xf5d0fe),
+    mid: new THREE.Color(0xa855f7),
+    tip: new THREE.Color(0x3b82f6),
+    headband: 0xa855f7,
+    ember: 0xe879f9,
+  },
+};
+
 /**
  * High-Craft Stylized Athletic Runner Avatar:
- * - Sculpted LatheGeometry tapered torso (white cropped athletic tank top)
- * - Dark charcoal 3/4 leggings with bright neon-orange athletic stripes
- * - Orange glowing headband + detailed multi-part running sneakers
- * - Dynamic ponytail transforming into an AdditiveBlending orange-to-yellow fiery
- *   flame hair trail + floating glowing ember particles
- * - Full hierarchical skeletal joints (pelvis, counter-rotating torso, shoulders,
- *   elbows, hips, knees, ankles) + Mixamo/Sketchfab GLTF auto-normalization
+ * - Mathematically verified forward-running (-Z) hierarchical skeletal kinematics:
+ *   * Forward lean: torso.rotation.x < 0
+ *   * Thigh forward swing: hip.rotation.x > 0 (right-hand rule around +X on hanging -Y limb!)
+ *   * Natural backward knee tuck: knee.rotation.x < 0 peaking during forward recovery swing (cos > 0)
+ *   * Natural forward elbow bend: elbow.rotation.x > 0 pumping opposite the legs
+ * - Unlockable 3D Cosmetics (Flame colors, Dino Hood, Gold Crown, Rainbow Hero Cape, Neon/Star Shoes)
+ * - Mixamo/Sketchfab GLTF auto-normalization + crisp articulated grounding shadow
  */
 export class PlayerAvatar {
   public readonly root = new THREE.Group();
@@ -38,18 +82,28 @@ export class PlayerAvatar {
   private readonly rightHip = new THREE.Group();
   private readonly rightKnee = new THREE.Group();
 
-  // Dynamic Hair, Flame Trail & Embers
+  // Dynamic Hair, Flame Trail, Embers & Unlockable 3D Gear
   private readonly ponytailRoot = new THREE.Group();
   private readonly flameUniforms = {
     uTime: { value: 0 },
     uIntensity: { value: 0.45 },
+    uCore: { value: FLAME_THEMES.classic.core.clone() },
+    uMid: { value: FLAME_THEMES.classic.mid.clone() },
+    uTip: { value: FLAME_THEMES.classic.tip.clone() },
   };
   private readonly flameMesh: THREE.Mesh;
   private readonly hairEmbers: HairEmber[] = [];
+  private readonly emberMat: THREE.MeshBasicMaterial;
   private readonly headbandMat: THREE.MeshStandardMaterial;
+  private readonly shoeAccentMat: THREE.MeshStandardMaterial;
   private readonly auraGroup = new THREE.Group();
   private readonly auraRings: THREE.Mesh[] = [];
   private readonly contactShadow: THREE.Mesh;
+
+  // Cosmetic 3D Attachments
+  private readonly dinoHoodGroup = new THREE.Group();
+  private readonly crownGroup = new THREE.Group();
+  private readonly capeMesh: THREE.Mesh;
 
   // External GLTF / Mixamo support
   private externalModel: THREE.Object3D | null = null;
@@ -72,7 +126,7 @@ export class PlayerAvatar {
   constructor(gltf?: GLTF) {
     this.root.add(this.bodyGroup);
 
-    // Grounding soft contact shadow directly beneath runner on the dirt path
+    // Grounding soft contact shadow directly beneath runner on sunlit dirt path
     const shadowCanvas = document.createElement('canvas');
     shadowCanvas.width = 64;
     shadowCanvas.height = 64;
@@ -108,6 +162,14 @@ export class PlayerAvatar {
         emissive: 0xea580c,
         emissiveIntensity: 0.45,
         roughness: 0.32,
+      }),
+    );
+    this.shoeAccentMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xff6b1a,
+        emissive: 0xea580c,
+        emissiveIntensity: 0.4,
+        roughness: 0.3,
       }),
     );
     const hairBaseMat = this.track(
@@ -154,15 +216,15 @@ export class PlayerAvatar {
         fragmentShader: `
           uniform float uTime;
           uniform float uIntensity;
+          uniform vec3 uCore;
+          uniform vec3 uMid;
+          uniform vec3 uTip;
           varying vec2 vUv;
           void main() {
             float flame = 1.0 - vUv.y;
             float flicker = 0.78 + 0.22 * sin(vUv.y * 16.0 - uTime * 15.0 + vUv.x * 6.0);
-            vec3 core = vec3(1.0, 0.94, 0.48);
-            vec3 mid = vec3(1.0, 0.52, 0.08);
-            vec3 tip = vec3(0.95, 0.18, 0.05);
-            vec3 col = mix(core, mid, smoothstep(0.0, 0.55, flame));
-            col = mix(col, tip, smoothstep(0.5, 1.0, flame));
+            vec3 col = mix(uCore, uMid, smoothstep(0.0, 0.55, flame));
+            col = mix(col, uTip, smoothstep(0.5, 1.0, flame));
             float alpha = smoothstep(1.0, 0.12, flame) * flicker * clamp(0.45 + uIntensity * 0.75, 0.0, 1.0);
             gl_FragColor = vec4(col, alpha);
           }
@@ -174,6 +236,21 @@ export class PlayerAvatar {
     flameGeo.rotateX(Math.PI * 0.5);
     flameGeo.translate(0, 0, 0.48);
     this.flameMesh = new THREE.Mesh(flameGeo, flameMat);
+
+    // Unlockable Hero Rainbow Cape mesh (attached to upper back of torso)
+    const capeMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xf43f5e,
+        emissive: 0xec4899,
+        emissiveIntensity: 0.28,
+        roughness: 0.45,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const capeGeo = this.track(new THREE.PlaneGeometry(0.56, 0.88, 2, 4));
+    capeGeo.translate(0, -0.44, 0);
+    this.capeMesh = new THREE.Mesh(capeGeo, capeMat);
+    this.capeMesh.visible = false;
 
     if (gltf) {
       this.setupExternalGltf(gltf);
@@ -192,7 +269,7 @@ export class PlayerAvatar {
 
     // Floating AdditiveBlending Hair Ember Particles
     const emberGeo = this.track(new THREE.OctahedronGeometry(0.048, 0));
-    const emberMat = this.track(
+    this.emberMat = this.track(
       new THREE.MeshBasicMaterial({
         color: 0xffb703,
         transparent: true,
@@ -202,7 +279,7 @@ export class PlayerAvatar {
       }),
     );
     for (let i = 0; i < 14; i++) {
-      const mesh = new THREE.Mesh(emberGeo, emberMat);
+      const mesh = new THREE.Mesh(emberGeo, this.emberMat);
       mesh.visible = false;
       this.root.add(mesh);
       this.hairEmbers.push({
@@ -214,7 +291,7 @@ export class PlayerAvatar {
       });
     }
 
-    // Golden Kinetic Aura Rings (visible during high-speed sprint & Fever)
+    // Golden Kinetic Aura Rings
     const auraMat = this.track(
       new THREE.MeshBasicMaterial({
         color: 0xffb703,
@@ -239,6 +316,34 @@ export class PlayerAvatar {
     this.root.add(this.auraGroup);
   }
 
+  public applyCosmetics(cosmetics: AvatarCosmetics): void {
+    const theme = FLAME_THEMES[cosmetics.flame] ?? FLAME_THEMES.classic;
+    this.flameUniforms.uCore.value.copy(theme.core);
+    this.flameUniforms.uMid.value.copy(theme.mid);
+    this.flameUniforms.uTip.value.copy(theme.tip);
+    this.headbandMat.color.setHex(theme.headband);
+    this.headbandMat.emissive.setHex(theme.headband);
+    this.emberMat.color.setHex(theme.ember);
+
+    this.dinoHoodGroup.visible = cosmetics.gear === 'dino';
+    this.crownGroup.visible = cosmetics.gear === 'crown';
+    this.capeMesh.visible = cosmetics.gear === 'cape';
+
+    if (cosmetics.shoe === 'goldstar') {
+      this.shoeAccentMat.color.setHex(0xfacc15);
+      this.shoeAccentMat.emissive.setHex(0xd97706);
+      this.shoeAccentMat.emissiveIntensity = 0.75;
+    } else if (cosmetics.shoe === 'neon') {
+      this.shoeAccentMat.color.setHex(0x38bdf8);
+      this.shoeAccentMat.emissive.setHex(0x0ea5e9);
+      this.shoeAccentMat.emissiveIntensity = 0.85;
+    } else {
+      this.shoeAccentMat.color.setHex(0xff6b1a);
+      this.shoeAccentMat.emissive.setHex(0xea580c);
+      this.shoeAccentMat.emissiveIntensity = 0.4;
+    }
+  }
+
   private setupExternalGltf(gltf: GLTF): void {
     const model = gltf.scene;
     model.traverse((obj) => {
@@ -248,7 +353,6 @@ export class PlayerAvatar {
       }
     });
 
-    // Auto-normalize Mixamo / Sketchfab model height to 1.75m and anchor feet on y=0
     const box = new THREE.Box3().setFromObject(model);
     const size = new THREE.Vector3();
     box.getSize(size);
@@ -258,13 +362,11 @@ export class PlayerAvatar {
       const scaledBox = new THREE.Box3().setFromObject(model);
       model.position.y = -scaledBox.min.y;
     }
-    // Mixamo characters face +Z by default; face forward along -Z running track
     model.rotation.y = Math.PI;
 
     this.externalModel = model;
     this.bodyGroup.add(model);
 
-    // Attach fiery flame hair accent near head height even for external models
     this.flameMesh.position.set(0, 1.56, 0.14);
     this.bodyGroup.add(this.flameMesh);
 
@@ -294,11 +396,9 @@ export class PlayerAvatar {
     shoeUpperMat: THREE.MeshStandardMaterial;
     eyeMat: THREE.MeshStandardMaterial;
   }): void {
-    // Pelvis sits at athletic hip height (y = 0.94)
     this.pelvisGroup.position.set(0, 0.94, 0);
     this.bodyGroup.add(this.pelvisGroup);
 
-    // Sculpted Pelvis / Charcoal Leggings Waistband + Orange Accent Band
     const pelvisMesh = new THREE.Mesh(
       this.track(new THREE.CapsuleGeometry(0.185, 0.12, 8, 14)),
       mats.charcoalMat,
@@ -317,11 +417,9 @@ export class PlayerAvatar {
     waistBand.position.y = 0.12;
     this.pelvisGroup.add(waistBand);
 
-    // Torso pivoted cleanly above pelvis for natural counter-rotation
     this.torsoGroup.position.set(0, 0.14, 0);
     this.pelvisGroup.add(this.torsoGroup);
 
-    // Sleek Athletic Midriff (skin band between cropped tank and charcoal leggings)
     const waistProfile = [
       new THREE.Vector2(0.16, 0.0),
       new THREE.Vector2(0.155, 0.08),
@@ -335,7 +433,6 @@ export class PlayerAvatar {
     midriff.castShadow = true;
     this.torsoGroup.add(midriff);
 
-    // Sculpted LatheGeometry White Cropped Athletic Tank Top (tapered waist -> defined shoulders)
     const tankProfile = [
       new THREE.Vector2(0.178, 0.11),
       new THREE.Vector2(0.205, 0.24),
@@ -352,13 +449,17 @@ export class PlayerAvatar {
     tankMesh.receiveShadow = true;
     this.torsoGroup.add(tankMesh);
 
-    // Neon-Orange Athletic Racerback & Chest Trim Emblem
     const backTrim = new THREE.Mesh(
       this.track(new THREE.BoxGeometry(0.12, 0.31, 0.04)),
       mats.neonOrangeMat,
     );
     backTrim.position.set(0, 0.32, 0.175);
     this.torsoGroup.add(backTrim);
+
+    // Unlockable Hero Cape attached to upper back (+Z)
+    this.capeMesh.position.set(0, 0.48, 0.19);
+    this.capeMesh.rotation.x = 0.28;
+    this.torsoGroup.add(this.capeMesh);
 
     const chestRing = new THREE.Mesh(
       this.track(new THREE.TorusGeometry(0.068, 0.018, 8, 18)),
@@ -367,7 +468,6 @@ export class PlayerAvatar {
     chestRing.position.set(0, 0.33, -0.18);
     this.torsoGroup.add(chestRing);
 
-    // Neck & Sculpted Head
     const neck = new THREE.Mesh(
       this.track(new THREE.CylinderGeometry(0.068, 0.078, 0.12, 10)),
       mats.skinMat,
@@ -384,7 +484,6 @@ export class PlayerAvatar {
     head.castShadow = true;
     this.headGroup.add(head);
 
-    // Expressive eyes (forward -Z)
     const eyeGeo = this.track(new THREE.SphereGeometry(0.028, 8, 8));
     const le = new THREE.Mesh(eyeGeo, mats.eyeMat);
     le.position.set(-0.07, 0.01, -0.186);
@@ -392,7 +491,6 @@ export class PlayerAvatar {
     re.position.set(0.07, 0.01, -0.186);
     this.headGroup.add(le, re);
 
-    // Stylized Sculpted Hair Crown + Orange Headband
     const hairCap = new THREE.Mesh(
       this.track(new THREE.SphereGeometry(0.218, 16, 14, 0, Math.PI * 2, 0, Math.PI * 0.58)),
       mats.hairBaseMat,
@@ -409,7 +507,41 @@ export class PlayerAvatar {
     headband.position.set(0, 0.068, 0);
     this.headGroup.add(headband);
 
-    // Dynamic Articulated Ponytail -> Glowing Orange-to-Yellow Fiery Flame Hair!
+    // Cosmetic 1: Cute Emerald Dino Hood (unlockable in shop)
+    const dinoGreenMat = this.track(new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.5 }));
+    const dinoSpikeMat = this.track(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 }));
+    const hoodDome = new THREE.Mesh(
+      this.track(new THREE.SphereGeometry(0.24, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.62)),
+      dinoGreenMat,
+    );
+    hoodDome.position.set(0, 0.05, 0.01);
+    this.dinoHoodGroup.add(hoodDome);
+    for (let s = 0; s < 3; s++) {
+      const spike = new THREE.Mesh(this.track(new THREE.ConeGeometry(0.055, 0.14, 5)), dinoSpikeMat);
+      spike.position.set(0, 0.28 - s * 0.05, -0.05 + s * 0.11);
+      spike.rotation.x = 0.2 + s * 0.35;
+      this.dinoHoodGroup.add(spike);
+    }
+    this.dinoHoodGroup.visible = false;
+    this.headGroup.add(this.dinoHoodGroup);
+
+    // Cosmetic 2: Champion Gold Crown (unlockable in shop)
+    const crownMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xffd166,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.45,
+        metalness: 0.65,
+        roughness: 0.22,
+      }),
+    );
+    const crownMesh = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.15, 0.12, 0.16, 6)), crownMat);
+    crownMesh.position.set(0, 0.27, 0);
+    this.crownGroup.add(crownMesh);
+    this.crownGroup.visible = false;
+    this.headGroup.add(this.crownGroup);
+
+    // Dynamic Articulated Ponytail -> Glowing Flame Hair!
     this.ponytailRoot.position.set(0, 0.09, 0.21);
     this.headGroup.add(this.ponytailRoot);
 
@@ -421,18 +553,17 @@ export class PlayerAvatar {
 
     const ponyCore = new THREE.Mesh(
       this.track(new THREE.ConeGeometry(0.115, 0.56, 10)),
-      mats.neonOrangeMat,
+      this.headbandMat,
     );
-    ponyCore.rotation.x = Math.PI * 0.45;
-    ponyCore.position.set(0, 0.03, 0.26);
+    ponyCore.rotation.x = Math.PI * 0.52;
+    ponyCore.position.set(0, 0.02, 0.26);
     ponyCore.castShadow = true;
     this.ponytailRoot.add(ponyCore);
 
-    // AdditiveBlending fiery orange-to-yellow flame aura tail extending from ponytail
-    this.flameMesh.position.set(0, 0.04, 0.14);
+    this.flameMesh.position.set(0, 0.03, 0.14);
     this.ponytailRoot.add(this.flameMesh);
 
-    // Hierarchical Arms (Shoulder -> Upper Arm -> Elbow -> Forearm + Wristband + Hand)
+    // Hierarchical Arms
     const upperArmGeo = this.track(new THREE.CapsuleGeometry(0.056, 0.21, 6, 10));
     const forearmGeo = this.track(new THREE.CapsuleGeometry(0.046, 0.2, 6, 10));
     const handGeo = this.track(new THREE.SphereGeometry(0.052, 10, 8));
@@ -465,7 +596,7 @@ export class PlayerAvatar {
     buildArm(-1, this.leftShoulder, this.leftElbow);
     buildArm(1, this.rightShoulder, this.rightElbow);
 
-    // Hierarchical Legs (Hip -> Charcoal 3/4 Legging Thigh w/ Neon-Orange Stripe -> Knee -> Shin -> Detailed Sneaker)
+    // Hierarchical Legs + Detailed Athletic Running Sneakers (pointing FORWARD -Z)
     const thighGeo = this.track(new THREE.CapsuleGeometry(0.086, 0.3, 8, 12));
     const stripeGeo = this.track(new THREE.CapsuleGeometry(0.022, 0.28, 4, 8));
     const leggingCalfGeo = this.track(new THREE.CapsuleGeometry(0.068, 0.14, 6, 10));
@@ -482,7 +613,6 @@ export class PlayerAvatar {
       hipPivot.add(thigh, stripe);
 
       kneePivot.position.set(0, -0.41, 0);
-      // Upper calf covered by 3/4 charcoal legging + orange cuff stripe
       const upperCalf = new THREE.Mesh(leggingCalfGeo, mats.charcoalMat);
       upperCalf.position.y = -0.11;
       upperCalf.castShadow = true;
@@ -496,7 +626,6 @@ export class PlayerAvatar {
       lowerShin.position.y = -0.28;
       lowerShin.castShadow = true;
 
-      // Detailed sculpted athletic running sneaker (not a plain block!)
       const shoeGroup = new THREE.Group();
       shoeGroup.position.set(0, -0.42, -0.045);
 
@@ -520,13 +649,13 @@ export class PlayerAvatar {
 
       const heelAccent = new THREE.Mesh(
         this.track(new THREE.SphereGeometry(0.062, 8, 8)),
-        mats.neonOrangeMat,
+        this.shoeAccentMat,
       );
       heelAccent.position.set(0, 0.01, 0.085);
 
       const toeCap = new THREE.Mesh(
         this.track(new THREE.SphereGeometry(0.056, 8, 8)),
-        mats.neonOrangeMat,
+        this.shoeAccentMat,
       );
       toeCap.scale.set(1.05, 0.65, 1.1);
       toeCap.position.set(0, -0.01, -0.095);
@@ -590,11 +719,11 @@ export class PlayerAvatar {
     const lateralVel = (this.currentX - prevX) / Math.max(0.001, dt);
     this.root.position.x = this.currentX;
 
-    // Jump arc physics & athletic mid-air tuck spin
+    // Jump arc physics & athletic forward somersault
     if (this.inAir) {
       this.jumpHeight += this.jumpVelocity * dt;
       this.jumpVelocity -= 24.5 * dt;
-      this.jumpSpin += dt * 10.6;
+      this.jumpSpin += dt * 10.4;
       if (this.jumpHeight <= 0) {
         this.jumpHeight = 0;
         this.jumpVelocity = 0;
@@ -609,15 +738,14 @@ export class PlayerAvatar {
 
     this.bodyGroup.position.y = this.jumpHeight;
 
-    // Scale grounding contact shadow smoothly with jump altitude
-    const shadowScale = Math.max(0.45, 1 - this.jumpHeight * 0.22);
+    // Grounding shadow scales smoothly with jump height
+    const shadowScale = Math.max(0.42, 1 - this.jumpHeight * 0.2);
     this.contactShadow.scale.setScalar(shadowScale);
     (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = Math.max(
-      0.22,
-      1 - this.jumpHeight * 0.32,
+      0.2,
+      1 - this.jumpHeight * 0.3,
     );
 
-    // Update external Mixamo / GLTF animations if present
     if (this.externalMixer) {
       const wanted: 'run' | 'jump' | 'squat' | 'idle' = this.inAir
         ? 'jump'
@@ -639,11 +767,11 @@ export class PlayerAvatar {
       this.externalMixer.update(dt);
     }
 
-    // Smooth hierarchical procedural skeletal animation
-    const strideFreq = 5.4 + runIntensity * 10.8;
+    const strideFreq = 5.2 + runIntensity * 13.6;
     this.runPhase += dt * strideFreq;
     const squatTarget = !this.inAir && posture === 'squat' ? 1 : 0;
     this.squatBlend += (squatTarget - this.squatBlend) * Math.min(1, dt * 15);
+    const joyFactor = Math.max(0, (runIntensity - 0.65) / 0.35);
 
     if (!this.externalModel) {
       if (this.victoryMode) {
@@ -653,101 +781,119 @@ export class PlayerAvatar {
         this.pelvisGroup.position.y = 0.94;
         this.pelvisGroup.rotation.set(0, 0, 0);
         this.torsoGroup.rotation.set(-0.08, 0, 0);
-        this.leftShoulder.rotation.set(-2.7, 0, -0.35);
-        this.rightShoulder.rotation.set(-2.7, 0, 0.35);
-        this.leftElbow.rotation.x = -0.3;
-        this.rightElbow.rotation.x = -0.3;
+        this.headGroup.rotation.set(0, 0, 0);
+        // Raised victory arms overhead (+X rotates hanging limb forward & up!)
+        this.leftShoulder.rotation.set(2.7, 0, -0.35);
+        this.rightShoulder.rotation.set(2.7, 0, 0.35);
+        this.leftElbow.rotation.x = 0.3;
+        this.rightElbow.rotation.x = 0.3;
         this.leftHip.rotation.x = 0.15;
         this.rightHip.rotation.x = -0.15;
-        this.leftKnee.rotation.x = 0.2;
-        this.rightKnee.rotation.x = 0.2;
+        this.leftKnee.rotation.x = -0.22;
+        this.rightKnee.rotation.x = -0.22;
       } else if (this.stumbleTimer > 0) {
-        const wob = Math.sin(this.stumbleTimer * 14) * 0.24;
-        this.bodyGroup.rotation.set(-0.18, wob, wob * 0.5);
+        const wob = Math.sin(this.stumbleTimer * 14) * 0.22;
+        this.bodyGroup.rotation.set(0.14, wob, wob * 0.45);
         this.pelvisGroup.position.y = 0.88;
-        this.torsoGroup.rotation.set(0.22, -wob, 0);
-        this.leftShoulder.rotation.set(-0.8 + wob, 0, -0.35);
-        this.rightShoulder.rotation.set(-0.8 - wob, 0, 0.35);
-        this.leftElbow.rotation.x = -0.7;
-        this.rightElbow.rotation.x = -0.7;
+        this.torsoGroup.rotation.set(-0.18, -wob, 0);
+        this.headGroup.rotation.set(0, 0, 0);
+        this.leftShoulder.rotation.set(0.85 + wob, 0, -0.35);
+        this.rightShoulder.rotation.set(0.85 - wob, 0, 0.35);
+        this.leftElbow.rotation.x = 0.7;
+        this.rightElbow.rotation.x = 0.7;
       } else if (this.inAir) {
-        // Dynamic mid-air tuck & clean somersault flip
+        // Forward somersault (-X tilts top forward toward -Z!) with tucked knees (-X bends shins back!)
         this.bodyGroup.rotation.set(-Math.min(Math.PI * 2, this.jumpSpin), 0, -lateralVel * 0.03);
         this.pelvisGroup.position.y = 0.92;
-        this.torsoGroup.rotation.set(0.28, 0, 0);
-        this.leftShoulder.rotation.set(-1.75, 0, -0.2);
-        this.rightShoulder.rotation.set(-1.75, 0, 0.2);
-        this.leftElbow.rotation.x = -1.2;
-        this.rightElbow.rotation.x = -1.2;
-        this.leftHip.rotation.x = -1.05;
-        this.rightHip.rotation.x = -0.65;
-        this.leftKnee.rotation.x = 1.65;
-        this.rightKnee.rotation.x = 1.35;
+        this.torsoGroup.rotation.set(-0.32, 0, 0);
+        this.headGroup.rotation.set(0, 0, 0);
+        this.leftShoulder.rotation.set(1.85, 0, -0.22);
+        this.rightShoulder.rotation.set(1.85, 0, 0.22);
+        this.leftElbow.rotation.x = 1.25;
+        this.rightElbow.rotation.x = 1.25;
+        this.leftHip.rotation.x = 1.15;
+        this.rightHip.rotation.x = 0.72;
+        this.leftKnee.rotation.x = -1.72;
+        this.rightKnee.rotation.x = -1.35;
       } else {
-        // Blend smoothly between natural athletic running stride & deep athletic squat
+        // True forward (-Z) running biomechanics with joyful high-speed spring & cadence:
+        // * hip.x > 0 swings thigh FORWARD (-Z); hip.x < 0 pushes thigh BACKWARD (+Z)
+        // * knee.x < 0 bends shin BACKWARD (+Z), tucking heel high on forward recovery (cos > 0)
+        // * torso.x < 0 leans runner athletically FORWARD into the track (-Z)!
         const sq = this.squatBlend;
-        const amp = (0.24 + runIntensity * 0.76) * (1 - sq * 0.55);
+        const amp = (0.24 + runIntensity * 0.84) * (1 - sq * 0.55);
         const s = Math.sin(this.runPhase);
         const c = Math.cos(this.runPhase);
 
-        // Pelvis vertical bounce + hip twist + deep squat hip drop
-        const bounce = Math.abs(c) * 0.085 * runIntensity * (1 - sq);
+        // Extra lively joyful bounce when pumping arms & legs fast!
+        const bounce = Math.abs(c) * (0.08 + joyFactor * 0.055) * runIntensity * (1 - sq);
         this.pelvisGroup.position.y = THREE.MathUtils.lerp(0.92 + bounce, 0.58, sq);
-        this.pelvisGroup.rotation.set(0, s * 0.14 * (1 - sq), 0);
+        this.pelvisGroup.rotation.set(0, -s * (0.14 + joyFactor * 0.06) * (1 - sq), 0);
 
-        // Counter-rotating torso + forward acceleration lean
-        const runLean = 0.12 + runIntensity * 0.2;
+        // Athletic FORWARD lean (-X rotation tilts +Y torso toward -Z!)
+        const forwardLean = -(0.13 + runIntensity * 0.26);
         this.torsoGroup.rotation.set(
-          THREE.MathUtils.lerp(runLean, 0.52, sq),
-          -s * 0.22 * (1 - sq),
+          THREE.MathUtils.lerp(forwardLean, -0.46, sq),
+          s * (0.22 + joyFactor * 0.08) * (1 - sq),
           0,
+        );
+        // Subtle cheerful rhythmic head tilt when running fast & joyfully!
+        this.headGroup.rotation.set(
+          joyFactor * 0.06 * (1 - sq),
+          0,
+          s * 0.09 * joyFactor * (1 - sq),
         );
         this.bodyGroup.rotation.set(0, 0, -lateralVel * 0.042);
 
-        // Articulated shoulders & bent athletic elbows pumping opposite the legs
-        const armSwingL = -s * amp * 1.15;
-        const armSwingR = s * amp * 1.15;
-        this.leftShoulder.rotation.set(THREE.MathUtils.lerp(armSwingL, -0.95, sq), 0, -0.12);
-        this.rightShoulder.rotation.set(THREE.MathUtils.lerp(armSwingR, -0.95, sq), 0, 0.12);
-        this.leftElbow.rotation.x = THREE.MathUtils.lerp(-0.95 - Math.max(0, -armSwingL) * 0.5, -0.65, sq);
-        this.rightElbow.rotation.x = THREE.MathUtils.lerp(-0.95 - Math.max(0, -armSwingR) * 0.5, -0.65, sq);
-
-        // Articulated thighs & natural knee bend (high forward knee drive + heel kick back)
+        // Left leg: hipL = +s*amp (forward when s > 0, swinging forward when c > 0)
         const legL = s * amp * 1.05;
         const legR = -s * amp * 1.05;
-        this.leftHip.rotation.x = THREE.MathUtils.lerp(legL, -1.25, sq);
-        this.rightHip.rotation.x = THREE.MathUtils.lerp(legR, -1.25, sq);
-        const kneeRunL = Math.max(0.14, (legL > 0 ? legL * 0.85 : -legL * 1.25) + 0.15);
-        const kneeRunR = Math.max(0.14, (legR > 0 ? legR * 0.85 : -legR * 1.25) + 0.15);
-        this.leftKnee.rotation.x = THREE.MathUtils.lerp(kneeRunL, 1.85, sq);
-        this.rightKnee.rotation.x = THREE.MathUtils.lerp(kneeRunR, 1.85, sq);
+        this.leftHip.rotation.x = THREE.MathUtils.lerp(legL, 1.18, sq);
+        this.rightHip.rotation.x = THREE.MathUtils.lerp(legR, 1.18, sq);
+
+        // Backward knee flexion (negative rotation.x): bends deeply during forward swing
+        const kneeRunL = -(0.14 + Math.max(0, c) * (0.45 + runIntensity * 1.02) + Math.max(0, -s) * 0.3);
+        const kneeRunR = -(0.14 + Math.max(0, -c) * (0.45 + runIntensity * 1.02) + Math.max(0, s) * 0.3);
+        this.leftKnee.rotation.x = THREE.MathUtils.lerp(kneeRunL, -1.78, sq);
+        this.rightKnee.rotation.x = THREE.MathUtils.lerp(kneeRunR, -1.78, sq);
+
+        // Opposite-phase arms pumping energetically forward (+X) with natural forward elbow bend (+X)
+        const armL = -s * amp * 1.18;
+        const armR = s * amp * 1.18;
+        this.leftShoulder.rotation.set(THREE.MathUtils.lerp(armL, 0.95, sq), 0, -0.12 - joyFactor * 0.08);
+        this.rightShoulder.rotation.set(THREE.MathUtils.lerp(armR, 0.95, sq), 0, 0.12 + joyFactor * 0.08);
+        this.leftElbow.rotation.x = THREE.MathUtils.lerp(0.95 + Math.max(0, armL) * 0.58, 0.65, sq);
+        this.rightElbow.rotation.x = THREE.MathUtils.lerp(0.95 + Math.max(0, armR) * 0.58, 0.65, sq);
       }
 
-      // Dynamic ponytail swing & fiery hair bounce
-      const hairWave = Math.sin(this.runPhase * 2) * (0.08 + runIntensity * 0.16);
+      // Dynamic ponytail & hero cape billowing behind (+Z)
+      const hairWave = Math.sin(this.runPhase * 2) * (0.08 + runIntensity * 0.2);
       this.ponytailRoot.rotation.set(0.18 + hairWave, -lateralVel * 0.05, 0);
+      if (this.capeMesh.visible) {
+        this.capeMesh.rotation.x = 0.28 + runIntensity * 0.52 + Math.sin(this.runPhase * 2) * 0.12;
+      }
     }
 
     // Fiery Hair Flame Trail + Floating Embers (AdditiveBlending)
-    const flameIntensity = feverActive ? 1.35 : Math.min(1, 0.25 + runIntensity * 0.85);
-    this.flameUniforms.uTime.value += dt * (1 + runIntensity * 0.8);
+    const flameIntensity = feverActive ? 1.4 : Math.min(1.25, 0.22 + runIntensity * 0.98);
+    this.flameUniforms.uTime.value += dt * (1 + runIntensity * 1.1);
     this.flameUniforms.uIntensity.value = flameIntensity;
-    const flameScale = 0.75 + flameIntensity * 0.65;
-    this.flameMesh.scale.set(0.95 + flameIntensity * 0.2, 0.95 + flameIntensity * 0.2, flameScale);
+    const flameScale = 0.75 + flameIntensity * 0.68;
+    this.flameMesh.scale.set(0.95 + flameIntensity * 0.22, 0.95 + flameIntensity * 0.22, flameScale);
 
-    this.updateHairEmbers(dt, flameIntensity, feverActive);
+    this.updateHairEmbers(dt, flameIntensity, feverActive || joyFactor > 0.35);
 
-    // Headband & Golden Aura Rings
-    const auraStrength = feverActive ? 0.92 : runIntensity > 0.72 ? (runIntensity - 0.72) * 2.4 : 0;
-    this.headbandMat.emissiveIntensity = 0.75 + auraStrength * 1.6;
+    // Headband & Golden Joyful Speed Aura Rings (glows warmly when pumping arms & legs fast!)
+    const auraStrength = feverActive ? 0.95 : runIntensity > 0.62 ? (runIntensity - 0.62) * 2.5 : 0;
+    this.headbandMat.emissiveIntensity = 0.75 + auraStrength * 1.75;
     this.auraGroup.position.y = this.jumpHeight;
 
     this.auraRings.forEach((ring, idx) => {
       const mat = ring.material as THREE.MeshBasicMaterial;
-      mat.opacity += (auraStrength * 0.78 - mat.opacity) * Math.min(1, dt * 10);
+      mat.opacity += (auraStrength * 0.8 - mat.opacity) * Math.min(1, dt * 10);
       mat.color.setHex(feverActive ? (idx === 0 ? 0xff6b00 : 0xffe600) : 0xffb703);
-      ring.rotation.z += dt * (idx === 0 ? 5.5 : -4.2);
-      const pulse = 1 + Math.sin(performance.now() * 0.014 + idx) * 0.08;
+      ring.rotation.z += dt * (idx === 0 ? 5.5 + joyFactor * 4 : -4.2 - joyFactor * 3);
+      const pulse = 1 + Math.sin(performance.now() * 0.015 + idx) * (0.08 + joyFactor * 0.05);
       ring.scale.setScalar(pulse);
     });
   }

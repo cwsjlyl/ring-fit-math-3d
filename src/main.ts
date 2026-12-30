@@ -6,6 +6,7 @@ import { FallbackController } from './controllers/FallbackController';
 import { PoseController, type LaneIndex, type MotionInputSnapshot } from './controllers/PoseController';
 import { GameState, type ControlMode } from './logic/GameState';
 import { MathQuizManager, type MathQuestion } from './logic/MathQuizManager';
+import { ProgressionManager, type GhostSample, type WorldThemeId } from './logic/ProgressionManager';
 import { RingFitScene } from './scenes/RingFitScene';
 import { HudController } from './ui/HudController';
 
@@ -22,10 +23,17 @@ export interface RingFitDebugBridge {
     coins: number;
     monstersDefeated: number;
     streak: number;
+    comboTier: 0 | 3 | 5 | 8;
     feverActive: boolean;
+    ringBlastCharge: number;
     lane: LaneIndex;
     bossActive: boolean;
     bossDefeated: boolean;
+    bossHp: number;
+    raidBossHp: number;
+    wallet: number;
+    goldStickers: number;
+    selectedWorld: WorldThemeId;
     accuracy: number;
     reviewFacts: string[];
     activeQuestion: MathQuestion | null;
@@ -38,11 +46,16 @@ export interface RingFitDebugBridge {
   pumpRun: () => void;
   spawnMonsterNow: (lane?: LaneIndex) => void;
   spawnSpringHighJumpNow: (lane?: LaneIndex) => void;
+  spawnRiskLaneNow: (lane?: LaneIndex) => void;
+  fireRingBlastNow: () => void;
   spawnQuizNow: (isBossUltimate?: boolean) => MathQuestion;
   resolveCurrentGate: (answerCorrect: boolean) => void;
   triggerBossNow: () => void;
   finishGameNow: () => void;
   setSafetyWarning: (active: boolean) => void;
+  openShop: () => void;
+  openAlbum: () => void;
+  selectWorld: (worldId: WorldThemeId) => boolean;
 }
 
 class RingFitMathApp {
@@ -50,6 +63,7 @@ class RingFitMathApp {
   private readonly preloader = new Preloader();
   private readonly state = new GameState();
   private readonly quiz = new MathQuizManager();
+  private readonly progression = new ProgressionManager();
   private readonly fallback = new FallbackController();
 
   private pose!: PoseController;
@@ -72,6 +86,8 @@ class RingFitMathApp {
     cameraActive: false,
   };
   private bossVictoryDelaySec = 0;
+  private recordedGhost: GhostSample[] = [];
+  private ghostSampleAccum = 0;
 
   public async boot(): Promise<void> {
     const videoEl = document.getElementById('webcam-video') as HTMLVideoElement;
@@ -152,8 +168,33 @@ class RingFitMathApp {
         );
       },
       onToggleMute: () => this.audio.toggleMute(),
+      onFireRingBlast: () => this.tryFireRingBlast(),
+      onSelectWorld: (worldId) => {
+        if (this.progression.selectWorld(worldId)) {
+          this.scene3d.applyWorldTheme(worldId);
+          this.audio.play('coin');
+          this.hud.renderProgressionState(this.progression);
+        }
+      },
+      onBuyOrEquipItem: (itemId) => {
+        const res = this.progression.buyOrEquipItem(itemId);
+        if (res.ok) {
+          this.audio.play(res.status === 'bought' ? 'shop_buy' : 'coin');
+          this.scene3d.player.applyCosmetics(this.progression.getEquipped());
+          this.hud.renderProgressionState(this.progression);
+        }
+      },
+      onToggleTeacherUnlockAll: () => {
+        this.progression.toggleTeacherUnlockAll();
+        this.audio.play('coin');
+        this.hud.renderProgressionState(this.progression);
+      },
     });
 
+    this.hud.bindModalOpeners(
+      () => this.hud.openShopModal(this.progression),
+      () => this.hud.openAlbumModal(this.progression),
+    );
     this.fallback.bindTouchButtons(this.hud.getTouchButtons());
 
     // Preload all resources with progress bar
@@ -177,11 +218,19 @@ class RingFitMathApp {
       },
       onMonsterDefeated: (method) => {
         this.state.recordMonsterDefeat();
+        this.progression.recordMonsterKO();
+        this.chargeRingBlast(35);
         this.audio.play('monster_smash');
-        this.hud.showCallout(
-          method === 'jump' ? '💥 跳高踩爆小怪獸！+150 分！' : '🔥 衝刺撞飛小怪獸！+150 分！',
-          'fever',
-        );
+        if (this.state.config.playMode === 'raid' && !this.state.bossDefeated) {
+          this.applyRaidBossDamage(20);
+        }
+        const msg =
+          method === 'blast'
+            ? '💥 黃金衝擊波轟飛小怪獸！+150 分！'
+            : method === 'jump'
+              ? '💥 跳高踩爆小怪獸！+150 分！'
+              : '🔥 衝刺撞飛小怪獸！+150 分！';
+        this.hud.showCallout(msg, 'fever');
       },
       onMonsterBumped: () => {
         this.audio.play('bump');
@@ -194,8 +243,13 @@ class RingFitMathApp {
       },
       onSkyRingCollected: () => {
         this.state.recordSkyRingBonus();
+        this.chargeRingBlast(30);
         this.audio.play('correct', 2);
         this.hud.showCallout('⭐ 高空飛躍成功！+120 分 +5 金幣！', 'fever');
+      },
+      onRiskLaneSpawned: (lane) => {
+        const laneNames = ['左道 ▲', '中道 ●', '右道 ★'];
+        this.hud.showCallout(`🌟 黃金高回報賽道出現（${laneNames[lane]}）！衝入拎爆金幣！`, 'fever');
       },
       onPreQuizClearNotice: () => {
         this.hud.showCallout('答題衝刺帶就到！前方障礙已清空，準備心算！', 'info');
@@ -210,11 +264,20 @@ class RingFitMathApp {
         this.audio.play('boss_hit');
         this.audio.play('victory');
         this.scene3d.player.setVictoryMode(true);
-        this.hud.showCallout('太勁啦！懶惰數字獸被你擊飛上太空！', 'fever');
+        const winText =
+          this.state.config.playMode === 'raid'
+            ? '🏆 太勁啦！全班合力擊飛 500HP 巨型魔王！'
+            : '太勁啦！懶惰數字獸被你擊飛上太空！';
+        this.hud.showCallout(winText, 'fever');
         this.bossVictoryDelaySec = 2.4;
         this.state.phase = 'boss_victory';
       },
     });
+
+    // Apply saved 3D world theme & avatar cosmetics right away so Start Menu background matches!
+    this.scene3d.applyWorldTheme(this.progression.getSelectedWorld());
+    this.scene3d.player.applyCosmetics(this.progression.getEquipped());
+    this.hud.renderProgressionState(this.progression);
 
     window.addEventListener('resize', () => this.scene3d.resize());
     window.addEventListener('beforeunload', () => this.dispose());
@@ -231,6 +294,34 @@ class RingFitMathApp {
     this.rafId = requestAnimationFrame((now) => this.loop(now));
   }
 
+  private chargeRingBlast(amount: number): void {
+    const becameReady = this.state.addRingBlastCharge(amount);
+    if (becameReady) {
+      this.audio.play('fever');
+      this.hud.showCallout('⚡ 黃金衝擊波已儲滿 100%！按 E 鍵或點擊絕招鍵橫掃全場！', 'fever');
+    }
+  }
+
+  private tryFireRingBlast(): void {
+    if (this.state.phase !== 'playing') return;
+    if (!this.state.canFireRingBlast()) {
+      this.hud.showCallout(`黃金衝擊波儲氣中（${Math.round(this.state.ringBlastCharge)}%），答啱題或踩怪獸儲氣！`, 'info');
+      return;
+    }
+    this.state.consumeRingBlast();
+    this.audio.play('ring_blast');
+    this.scene3d.fireRingBlast();
+    if (this.state.config.playMode === 'raid' && !this.state.bossDefeated) {
+      this.applyRaidBossDamage(30);
+    }
+    this.hud.showCallout('💥 黃金衝擊波發射！橫掃三線障礙同怪獸！', 'fever');
+  }
+
+  private applyRaidBossDamage(amount: number): void {
+    const rem = this.state.damageRaidBoss(amount);
+    this.scene3d.triggerBossHitProjectile(rem > 0 ? 2 : 0);
+  }
+
   private async startGame(controlMode: ControlMode): Promise<void> {
     this.audio.unlock();
     this.audio.stopSpeech();
@@ -242,11 +333,20 @@ class RingFitMathApp {
     this.fallback.autoJog = this.state.config.autoJog;
     this.quiz.configure(this.state.config.tier, this.state.config.questionMode);
     this.quiz.resetSession();
+    this.progression.startRunTracking();
     this.state.resetForNewGame();
     this.fallback.reset();
     this.scene3d.resetForNewRun();
+    this.scene3d.applyWorldTheme(this.progression.getSelectedWorld());
+    this.scene3d.player.applyCosmetics(this.progression.getEquipped());
     this.lastLane = 1;
     this.bossVictoryDelaySec = 0;
+    this.recordedGhost = [{ t: 0, dist: 0, lane: 1 }];
+    this.ghostSampleAccum = 0;
+
+    if (this.state.config.playMode === 'raid') {
+      this.scene3d.activateBossEncounter();
+    }
 
     if (controlMode === 'camera') {
       const camRes = await this.pose.startCamera();
@@ -270,7 +370,12 @@ class RingFitMathApp {
     this.pose.stopCamera();
     this.state.phase = 'playing';
     this.hud.showGameplay(false);
-    this.hud.showCallout('出發！原地衝刺＋撞破正確乘法光門！', 'good');
+    this.hud.showCallout(
+      this.state.config.playMode === 'raid'
+        ? '🛡️ 全班打魔王開始！答啱題同踩怪獸一齊扣爆 500HP！'
+        : '出發！原地衝刺＋撞破正確乘法光門！',
+      'good',
+    );
     this.audio.play('go');
   }
 
@@ -306,6 +411,9 @@ class RingFitMathApp {
     this.pose.stopCamera();
     this.fallback.setSimulatedSafetyWarning(false);
     this.scene3d.resetForNewRun();
+    this.scene3d.applyWorldTheme(this.progression.getSelectedWorld());
+    this.scene3d.player.applyCosmetics(this.progression.getEquipped());
+    this.hud.renderProgressionState(this.progression);
     this.state.phase = 'menu';
     this.hud.showMenu();
   }
@@ -315,12 +423,40 @@ class RingFitMathApp {
     this.quiz.recordOutcome(question, isCorrect);
 
     if (isCorrect) {
-      const { triggeredFever } = this.state.recordCorrectAnswer(question.isBossUltimate);
+      const { newlyGold, factLabel } = this.progression.recordCorrectFact(question.a, question.b);
+      const { triggeredFever, reachedRainbow, reachedSupernova } = this.state.recordCorrectAnswer(
+        question.isBossUltimate,
+      );
+      this.chargeRingBlast(35);
       this.scene3d.juice.triggerCorrectGate(hitPos, this.state.streak, this.state.feverActive);
       this.audio.play('correct', this.state.streak);
-      if (triggeredFever) {
+
+      // #6 Multi-Phase 3-HP Boss hit & #9 Classroom Co-op Raid Boss damage
+      if (this.state.config.playMode === 'raid' && !this.state.bossDefeated) {
+        this.audio.play('boss_hit');
+        this.applyRaidBossDamage(45);
+      } else if (question.isBossUltimate && this.state.bossActive && !this.state.bossDefeated) {
+        const remHp = this.state.damageBoss(1);
+        this.audio.play('boss_hit');
+        this.scene3d.triggerBossHitProjectile(remHp);
+        if (remHp > 0) {
+          this.hud.showCallout(`💥 黃金環命中 Boss！剩餘 ${remHp} 血，小心閃避反擊！`, 'fever');
+          this.checkRelayOrFinishAfterQuestion();
+          return;
+        }
+      }
+
+      if (reachedSupernova) {
+        this.audio.play('supernova');
+        this.hud.showCallout('🌌 ×8 超新星覺醒！全場 3 倍積分！', 'fever');
+      } else if (reachedRainbow) {
+        this.audio.play('fever');
+        this.hud.showCallout('🌈 ×5 彩虹共鳴！跑道石柱全員發光！', 'fever');
+      } else if (triggeredFever) {
         this.audio.play('fever');
         this.hud.showCallout('🔥 FEVER 黃金火焰吸金模式啟動！', 'fever');
+      } else if (newlyGold) {
+        this.hud.showCallout(`⭐ 集齊金貼紙：${factLabel} = ${question.product}！`, 'fever');
       } else {
         this.hud.showCallout(`答啱啦！${question.fullEquation}（衝刺加速！）`, 'good');
       }
@@ -353,12 +489,19 @@ class RingFitMathApp {
   private finishGame(): void {
     this.state.phase = 'gameover';
     this.audio.play('victory');
+    const progSummary = this.progression.finishRun(
+      this.state.coins,
+      this.state.score,
+      this.recordedGhost,
+    );
+    this.hud.renderProgressionState(this.progression);
     this.hud.showResultReport(
       this.state,
       this.quiz.getAccuracyPercent(),
       this.quiz.totalCorrect,
       this.quiz.totalAnswered,
       this.quiz.getReviewFacts(),
+      progSummary,
     );
   }
 
@@ -402,6 +545,7 @@ class RingFitMathApp {
           this.state.bossActive,
           this.state.bossCharge,
           false,
+          this.state.streak,
         );
         if (!input.safetyWarning) {
           this.hud.hideSafetyPause();
@@ -422,6 +566,7 @@ class RingFitMathApp {
           this.state.bossActive,
           this.state.bossCharge,
           false,
+          0,
         );
         break;
       }
@@ -440,6 +585,7 @@ class RingFitMathApp {
           true,
           100,
           true,
+          this.state.streak,
         );
         this.bossVictoryDelaySec -= dt;
         if (this.bossVictoryDelaySec <= 0) {
@@ -457,19 +603,25 @@ class RingFitMathApp {
           break;
         }
 
-        // Trigger SFX, 280ms input buffering & Exercise counters
+        if (this.fallback.consumeRingBlastRequest()) {
+          this.tryFireRingBlast();
+        }
+
+        // Trigger SFX, 300ms input buffering & Exercise counters
         if (input.lane !== this.lastLane) {
           this.lastLane = input.lane;
           this.audio.play('lane');
         }
         if (input.jumpTriggered) {
           this.state.exercise.jumps += 1;
+          this.progression.recordExerciseMove();
           this.scene3d.player.triggerJump();
           this.scene3d.registerBufferedJump();
           this.audio.play('jump');
         }
         if (input.squatTriggered) {
           this.state.exercise.squats += 1;
+          this.progression.recordExerciseMove();
           this.scene3d.registerBufferedSquat();
           this.audio.play('squat');
         }
@@ -477,12 +629,13 @@ class RingFitMathApp {
           this.state.exercise.steps += input.stepDelta;
         }
 
-        // Dynamic energetic synth pulse (speeds up in Fever Mode)
-        this.audio.tickMusic(dt, true, this.state.feverActive, input.runIntensity);
+        // Dynamic energetic synth pulse (escalates at x3 Fever, x5 Rainbow, x8 Supernova)
+        this.audio.tickMusic(dt, true, this.state.feverActive, input.runIntensity, this.state.streak);
 
-        // Timers & Boss activation (final 24s of standard 90s run)
+        // Timers & Boss activation
+        this.state.elapsedSec += dt;
         this.state.timeRemainingSec = Math.max(0, this.state.timeRemainingSec - dt);
-        if (this.state.config.playMode === 'relay') {
+        if (this.state.config.playMode === 'relay' || this.state.config.playMode === 'raid') {
           this.state.relayTimeRemainingSec = Math.max(0, this.state.relayTimeRemainingSec - dt);
           if (this.state.shouldTriggerRelayHandoff() && !this.scene3d.getActiveQuestion()) {
             this.triggerRelayHandoff();
@@ -491,16 +644,16 @@ class RingFitMathApp {
         } else if (
           !this.state.bossActive &&
           !this.state.bossDefeated &&
-          this.state.timeRemainingSec <= 24
+          this.state.timeRemainingSec <= 30
         ) {
           this.state.bossActive = true;
           this.scene3d.activateBossEncounter();
-          this.hud.showCallout('💤 懶惰數字獸 Boss 擋路！快跑蓄力擊飛佢！', 'fever');
+          this.hud.showCallout('💤 3 血懶惰數字獸 Boss 擋路！快跑蓄力＋答題轟飛佢！', 'fever');
           this.audio.play('fever');
         }
 
         if (this.state.bossActive && !this.state.bossDefeated) {
-          const chargeRate = 10 + input.runIntensity * 22;
+          const chargeRate = 12 + input.runIntensity * 24;
           this.state.bossCharge = Math.min(100, this.state.bossCharge + chargeRate * dt);
         }
 
@@ -513,8 +666,31 @@ class RingFitMathApp {
           this.state.bossActive,
           this.state.bossCharge,
           true,
+          this.state.streak,
         );
         this.state.exercise.distanceMeters += distanceDelta;
+
+        // #7 Ghost Runner Personal Best Recording & Live Racing Playback
+        this.ghostSampleAccum += dt;
+        if (this.ghostSampleAccum >= 0.5) {
+          this.ghostSampleAccum = 0;
+          this.recordedGhost.push({
+            t: Number(this.state.elapsedSec.toFixed(2)),
+            dist: Number(this.state.exercise.distanceMeters.toFixed(1)),
+            lane: input.lane,
+          });
+        }
+        let playerLeadMeters: number | null = null;
+        if (this.progression.hasGhostTrack()) {
+          const ghostSample = this.progression.sampleGhostAt(this.state.elapsedSec);
+          if (ghostSample) {
+            const ghostAheadDist = ghostSample.dist - this.state.exercise.distanceMeters;
+            this.scene3d.updateGhostRunner(true, ghostAheadDist, ghostSample.lane);
+            playerLeadMeters = -ghostAheadDist;
+          }
+        } else {
+          this.scene3d.updateGhostRunner(false, 0, 1);
+        }
 
         this.hud.updateHudFrame(
           this.state,
@@ -522,6 +698,7 @@ class RingFitMathApp {
           input.lane,
           input.posture,
           input.runIntensity,
+          playerLeadMeters,
         );
 
         if (this.state.timeRemainingSec <= 0) {
@@ -551,10 +728,17 @@ class RingFitMathApp {
         coins: this.state.coins,
         monstersDefeated: this.state.monstersDefeated,
         streak: this.state.streak,
+        comboTier: this.state.getComboTier(),
         feverActive: this.state.feverActive,
+        ringBlastCharge: this.state.ringBlastCharge,
         lane: this.lastInput.lane,
         bossActive: this.state.bossActive,
         bossDefeated: this.state.bossDefeated,
+        bossHp: this.state.bossHp,
+        raidBossHp: this.state.raidBossHp,
+        wallet: this.progression.getWallet(),
+        goldStickers: this.progression.getGoldStickerTotal(),
+        selectedWorld: this.progression.getSelectedWorld(),
         accuracy: this.quiz.getAccuracyPercent(),
         reviewFacts: this.quiz.getReviewFacts(),
         activeQuestion: this.scene3d.getActiveQuestion(),
@@ -569,6 +753,13 @@ class RingFitMathApp {
       pumpRun: () => this.fallback.pumpRun(),
       spawnMonsterNow: (lane = 1) => this.scene3d.spawnMonsterNow(lane, -16),
       spawnSpringHighJumpNow: (lane = 1) => this.scene3d.spawnSpringHighJumpNow(lane, -14),
+      spawnRiskLaneNow: (lane = 2) => {
+        this.scene3d.spawnRiskRewardLane(lane);
+      },
+      fireRingBlastNow: () => {
+        this.state.ringBlastCharge = 100;
+        this.tryFireRingBlast();
+      },
       spawnQuizNow: (isBossUltimate = false) => {
         const q = this.scene3d.spawnQuizGateNow(isBossUltimate, -22);
         this.hud.updateHudFrame(
@@ -595,6 +786,16 @@ class RingFitMathApp {
       },
       finishGameNow: () => this.finishGame(),
       setSafetyWarning: (active: boolean) => this.fallback.setSimulatedSafetyWarning(active),
+      openShop: () => this.hud.openShopModal(this.progression),
+      openAlbum: () => this.hud.openAlbumModal(this.progression),
+      selectWorld: (worldId: WorldThemeId) => {
+        const ok = this.progression.selectWorld(worldId);
+        if (ok) {
+          this.scene3d.applyWorldTheme(worldId);
+          this.hud.renderProgressionState(this.progression);
+        }
+        return ok;
+      },
     };
   }
 

@@ -66,17 +66,29 @@
             <div class="hero-pills">
               <span class="pill-tag pill-emerald"><i data-lucide="shield-check"></i> 本地鏡頭體感</span>
               <span class="pill-tag pill-sun"><i data-lucide="sparkles"></i> 免手持控制器</span>
+              <span class="pill-tag pill-wallet" id="menu-wallet-pill">🪙 <strong id="menu-wallet">90</strong> 金幣</span>
+              <span class="pill-tag pill-sky" id="menu-stickers-pill">⭐ <strong id="menu-stickers">0 / 81</strong> 金貼紙</span>
             </div>
             <h1 class="menu-title">體感乘法大冒險 <span class="title-accent">3D</span></h1>
             <p class="menu-lead">
-              原地跑衝刺、跳起避木欄、踎低穿橫木，衝破正確彩虹乘法光門擊退「懶惰數字獸」！
+              原地跑衝刺、跳高踩怪獸、踎低穿橫木，撞破彩虹乘法門＋出絕招擊飛「懶惰數字獸」！
             </p>
+            <div class="meta-nav-row">
+              <button type="button" id="btn-open-shop" class="btn-meta btn-meta-shop">
+                <i data-lucide="shopping-bag"></i>
+                <span>造型更衣室商店</span>
+              </button>
+              <button type="button" id="btn-open-album" class="btn-meta btn-meta-album">
+                <i data-lucide="book-open"></i>
+                <span>81 格乘法貼紙簿</span>
+              </button>
+            </div>
           </header>
 
           <div class="menu-grid">
-            <!-- Column 1: Math Settings -->
+            <!-- Column 1: Math Settings & Worlds -->
             <div class="config-card">
-              <h2 class="config-heading"><i data-lucide="calculator"></i> 乘法題庫設定</h2>
+              <h2 class="config-heading"><i data-lucide="calculator"></i> 乘法題庫與冒險世界</h2>
 
               <div class="option-group">
                 <span class="option-label">題庫難度分階</span>
@@ -110,14 +122,22 @@
 
               <div class="option-group">
                 <span class="option-label">課堂遊玩模式</span>
-                <div class="segmented-row" id="gmode-selector" role="radiogroup" aria-label="課堂遊玩模式">
+                <div class="segmented-row segmented-row-3" id="gmode-selector" role="radiogroup" aria-label="課堂遊玩模式">
                   <button type="button" class="seg-btn active" data-gmode="standard">
-                    <strong>單人 90 秒</strong><small>含 Boss 決戰</small>
+                    <strong>單人 90 秒</strong><small>3血 Boss 戰</small>
                   </button>
                   <button type="button" class="seg-btn" data-gmode="relay">
                     <strong>課堂接力</strong><small>45秒/5題換人</small>
                   </button>
+                  <button type="button" class="seg-btn" data-gmode="raid">
+                    <strong>全班打魔王</strong><small>共打 500HP</small>
+                  </button>
                 </div>
+              </div>
+
+              <div class="option-group">
+                <span class="option-label">3D 冒險世界場景（累積答題解鎖）</span>
+                <div class="segmented-grid world-selector" id="world-selector" role="radiogroup" aria-label="3D 冒險世界"></div>
               </div>
             </div>
 
@@ -183,9 +203,19 @@
                 <span><kbd>A</kbd>/<kbd>D</kbd> 或 <kbd>←</kbd><kbd>→</kbd> 轉線</span>
                 <span><kbd>W</kbd>/<kbd>↑</kbd>/<kbd>Space</kbd> 跳起</span>
                 <span><kbd>S</kbd>/<kbd>↓</kbd> 踎低</span>
-                <span><kbd>Shift</kbd>/<kbd>J</kbd> 連按加速</span>
+                <span><kbd>Shift</kbd>/<kbd>J</kbd> 加速</span>
+                <span><kbd>E</kbd> 黃金衝擊波</span>
               </div>
             </div>
+          </div>
+
+          <!-- #8 Daily 3 Quests Compact Strip -->
+          <div class="daily-quests-bar" aria-label="今日 3 個挑戰任務">
+            <div class="quests-head">
+              <strong>🎯 今日挑戰任務</strong>
+              <small>完成每項即拎 +60 🪙 金幣！</small>
+            </div>
+            <div class="daily-quests-list" id="daily-quests-list"></div>
           </div>
 
           <footer class="menu-actions">
@@ -263,6 +293,10 @@
               <i data-lucide="users"></i>
               <span id="hud-relay-text">第 1 位同學 · 0/5 題</span>
             </div>
+            <div class="ghost-chip hidden" id="hud-ghost-chip" title="對比個人最佳紀錄">
+              <span>👻</span>
+              <span id="hud-ghost-text">領先 +0m</span>
+            </div>
           </div>
 
           <!-- Top-Center: Giant High-Contrast Quiz Banner -->
@@ -286,11 +320,12 @@
               </div>
             </div>
 
-            <!-- Boss Health / Charge Banner -->
+            <!-- Boss Health / Charge Banner (Supports 3-HP Multi-Phase Boss & 500-HP Class Raid Boss) -->
             <div id="boss-banner" class="boss-banner hidden" role="status">
               <div class="boss-header">
-                <span class="boss-name">💤 懶惰數字獸 Boss 出現！</span>
-                <span class="boss-hint">快跑蓄力＋撞破終極乘法門擊飛佢！</span>
+                <span class="boss-name" id="boss-name">💤 懶惰數字獸 Boss</span>
+                <span class="boss-hp-display" id="boss-hp-display">❤️❤️❤️</span>
+                <span class="boss-hint" id="boss-hint">快跑蓄力＋撞破乘法門扣血！</span>
               </div>
               <div class="boss-charge-track">
                 <div class="boss-charge-fill" id="boss-charge-fill" style="width: 0%"></div>
@@ -338,7 +373,7 @@
           </div>
         </div>
 
-        <!-- Bottom Row: Motion Telemetry & Touch Controls -->
+        <!-- Bottom Row: Motion Telemetry, Ring Blast Ultimate & Touch Controls -->
         <div class="hud-bottom-row">
           <div class="telemetry-card">
             <div class="route-progress-row" aria-label="關卡進度：起點至 Boss 門至寶箱">
@@ -357,6 +392,13 @@
               </div>
               <span id="hud-speed-text" class="speed-val">慢跑</span>
             </div>
+            <button type="button" id="btn-ring-blast" class="ring-blast-btn" title="儲滿 100% 按此或按 E 鍵發動黃金衝擊波！">
+              <span class="ring-blast-fill" id="hud-blast-fill" style="width: 35%"></span>
+              <span class="ring-blast-label">
+                <span>💥 黃金衝擊波 <kbd>E</kbd></span>
+                <strong id="hud-blast-pct">35%</strong>
+              </span>
+            </button>
             <div class="exercise-mini-stats">
               <span><i data-lucide="footprints"></i> <strong id="hud-steps">0</strong> 步</span>
               <span><i data-lucide="arrow-up-circle"></i> <strong id="hud-jumps">0</strong> 跳</span>
@@ -526,6 +568,8 @@
             </div>
           </div>
 
+          <div class="progression-strip" id="result-progression-strip"></div>
+
           <footer class="result-actions">
             <button type="button" id="btn-play-again" class="btn-primary btn-lg">
               <i data-lucide="rotate-ccw"></i> 再跑一局
@@ -534,6 +578,49 @@
               <i data-lucide="sliders-horizontal"></i> 返回主選單
             </button>
           </footer>
+        </div>
+      </section>
+
+      <!-- 9. Coin Cosmetics Shop Modal (#1) -->
+      <section id="shop-overlay" class="overlay-screen overlay-scrim" aria-label="造型更衣室商店">
+        <div class="modal-card shop-card">
+          <header class="modal-header">
+            <div>
+              <h2 class="modal-title"><i data-lucide="shopping-bag"></i> 造型更衣室商店</h2>
+              <p class="modal-sub">用跑道賺返嚟嘅金幣換裝，背景 3D 跑手即刻換造型！</p>
+            </div>
+            <div class="modal-head-right">
+              <span class="pill-tag pill-wallet">🪙 <strong id="shop-wallet">90</strong></span>
+              <button type="button" id="btn-teacher-unlock" class="btn-ghost btn-sm" title="方便課堂即時展示全部造型與 4 大世界">
+                <i data-lucide="lock"></i> <span>教師體驗全解鎖</span>
+              </button>
+              <button type="button" id="btn-close-shop" class="icon-btn" aria-label="關閉商店">
+                <i data-lucide="x"></i>
+              </button>
+            </div>
+          </header>
+          <div class="shop-sections" id="shop-sections"></div>
+        </div>
+      </section>
+
+      <!-- 10. 81-Cell Multiplication Sticker Album Modal (#2) -->
+      <section id="album-overlay" class="overlay-screen overlay-scrim" aria-label="81 格乘法集點貼紙簿">
+        <div class="modal-card album-card">
+          <header class="modal-header">
+            <div>
+              <h2 class="modal-title"><i data-lucide="book-open"></i> 9×9 乘法集點貼紙簿</h2>
+              <p class="modal-sub">每條算式答對 3 次解鎖金色星星貼紙（⭐ 進度：<strong id="album-progress-text">0 / 81</strong>）</p>
+            </div>
+            <button type="button" id="btn-close-album" class="icon-btn" aria-label="關閉乘法圖鑑">
+              <i data-lucide="x"></i>
+            </button>
+          </header>
+          <div class="album-legend">
+            <span class="album-chip-empty">未挑戰</span>
+            <span class="album-chip-silver">練習中 (1–2次)</span>
+            <span class="album-chip-gold">★ 金色貼紙 (3次+)</span>
+          </div>
+          <div class="album-grid" id="album-grid" role="grid" aria-label="1至9乘法掌握表"></div>
         </div>
       </section>
     </div>

@@ -4,6 +4,7 @@ import {
   ArrowDownCircle,
   ArrowUp,
   ArrowUpCircle,
+  BookOpen,
   Brain,
   Calculator,
   Camera,
@@ -18,6 +19,7 @@ import {
   Hand,
   Home,
   Keyboard,
+  Lock,
   Megaphone,
   Minimize2,
   MoveHorizontal,
@@ -25,6 +27,7 @@ import {
   RotateCcw,
   Route,
   ShieldCheck,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
   Timer,
@@ -32,6 +35,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  X,
   Zap,
   createIcons,
 } from 'lucide';
@@ -43,6 +47,7 @@ const USED_ICONS = {
   ArrowDownCircle,
   ArrowUp,
   ArrowUpCircle,
+  BookOpen,
   Brain,
   Calculator,
   Camera,
@@ -57,6 +62,7 @@ const USED_ICONS = {
   Hand,
   Home,
   Keyboard,
+  Lock,
   Megaphone,
   Minimize2,
   MoveHorizontal,
@@ -64,6 +70,7 @@ const USED_ICONS = {
   RotateCcw,
   Route,
   ShieldCheck,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
   Timer,
@@ -71,11 +78,26 @@ const USED_ICONS = {
   Users,
   Volume2,
   VolumeX,
+  X,
   Zap,
 };
 import type { LaneIndex, PostureState } from '../controllers/PoseController';
 import type { DifficultyTier, MathQuestion, QuestionMode, RemediationPlan, RemediationStep } from '../logic/MathQuizManager';
 import type { ControlMode, GameConfig, GameState, PlayMode } from '../logic/GameState';
+import {
+  SHOP_ITEMS,
+  WORLDS,
+  type DailyQuest,
+  type ProgressionManager,
+  type WorldThemeId,
+} from '../logic/ProgressionManager';
+
+export interface ResultProgressionSummary {
+  isNewBest: boolean;
+  newlyGoldFacts: string[];
+  completedQuests: DailyQuest[];
+  totalCoinsAdded: number;
+}
 
 export interface HudCallbacks {
   onConfigChange: (config: GameConfig) => void;
@@ -92,6 +114,10 @@ export interface HudCallbacks {
   onToggleNarrow: () => void;
   onToggleAutoJog: () => void;
   onToggleMute: () => boolean;
+  onFireRingBlast: () => void;
+  onSelectWorld: (worldId: WorldThemeId) => void;
+  onBuyOrEquipItem: (itemId: string) => void;
+  onToggleTeacherUnlockAll: () => void;
 }
 
 const LANE_LABELS = ['左道 ▲', '中道 ●', '右道 ★'] as const;
@@ -127,6 +153,20 @@ export class HudController {
   private readonly teachingOverlay = this.byId('teaching-overlay');
   private readonly relayOverlay = this.byId('relay-overlay');
   private readonly resultScreen = this.byId('result-screen');
+  private readonly shopOverlay = this.byId('shop-overlay');
+  private readonly albumOverlay = this.byId('album-overlay');
+
+  // Meta Progression / Menu elements
+  private readonly menuWallet = this.byId('menu-wallet');
+  private readonly menuStickers = this.byId('menu-stickers');
+  private readonly worldSelector = this.byId('world-selector');
+  private readonly dailyQuestsList = this.byId('daily-quests-list');
+  private readonly shopWallet = this.byId('shop-wallet');
+  private readonly shopSections = this.byId('shop-sections');
+  private readonly btnTeacherUnlock = this.byId('btn-teacher-unlock');
+  private readonly albumProgressText = this.byId('album-progress-text');
+  private readonly albumGrid = this.byId('album-grid');
+  private readonly resultProgressionStrip = this.byId('result-progression-strip');
 
   // Preloader elements
   private readonly preloaderFill = this.byId('preloader-fill');
@@ -148,10 +188,15 @@ export class HudController {
   private readonly hudStreakText = this.byId('hud-streak-text');
   private readonly hudRelayChip = this.byId('hud-relay-chip');
   private readonly hudRelayText = this.byId('hud-relay-text');
+  private readonly hudGhostChip = this.byId('hud-ghost-chip');
+  private readonly hudGhostText = this.byId('hud-ghost-text');
   private readonly hudRouteFill = this.byId('hud-route-fill');
   private readonly hudRouteRunner = this.byId('hud-route-runner');
   private readonly hudSpeedFill = this.byId('hud-speed-fill');
   private readonly hudSpeedText = this.byId('hud-speed-text');
+  private readonly btnRingBlast = this.byId('btn-ring-blast');
+  private readonly hudBlastFill = this.byId('hud-blast-fill');
+  private readonly hudBlastPct = this.byId('hud-blast-pct');
   private readonly hudSteps = this.byId('hud-steps');
   private readonly hudJumps = this.byId('hud-jumps');
   private readonly hudSquats = this.byId('hud-squats');
@@ -166,6 +211,9 @@ export class HudController {
   ];
 
   private readonly bossBanner = this.byId('boss-banner');
+  private readonly bossNameEl = this.byId('boss-name');
+  private readonly bossHpDisplay = this.byId('boss-hp-display');
+  private readonly bossHintEl = this.byId('boss-hint');
   private readonly bossChargeFill = this.byId('boss-charge-fill');
   private readonly hudCallout = this.byId('hud-callout');
 
@@ -381,22 +429,171 @@ export class HudController {
     this.relayOverlay.classList.remove('active');
   }
 
+  public renderProgressionState(progression: ProgressionManager): void {
+    const wallet = progression.getWallet();
+    const goldCount = progression.getGoldStickerTotal();
+    this.menuWallet.textContent = String(wallet);
+    this.menuStickers.textContent = `${goldCount} / 81`;
+    this.shopWallet.textContent = String(wallet);
+    this.albumProgressText.textContent = `${goldCount} / 81 金貼紙`;
+
+    const unlockedAll = progression.isTeacherUnlockAll();
+    this.btnTeacherUnlock.classList.toggle('unlocked-all', unlockedAll);
+    const unlockSpan = this.btnTeacherUnlock.querySelector('span');
+    if (unlockSpan) {
+      unlockSpan.textContent = unlockedAll ? '已開啟全解鎖' : '教師體驗全解鎖';
+    }
+
+    // #5 Render 4-World Selector
+    const selectedWorld = progression.getSelectedWorld();
+    this.worldSelector.innerHTML = '';
+    for (const w of WORLDS) {
+      const unlocked = progression.isWorldUnlocked(w.id);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `seg-btn${selectedWorld === w.id ? ' active' : ''}${unlocked ? '' : ' locked'}`;
+      btn.dataset.world = w.id;
+      btn.disabled = !unlocked;
+      btn.innerHTML = `<strong>${w.icon} ${w.name}</strong><small>${unlocked ? (selectedWorld === w.id ? '使用中' : '已解鎖') : `🔒 需答對 ${w.unlockCorrect} 題`}</small>`;
+      btn.addEventListener('click', () => {
+        if (unlocked) this.callbacks.onSelectWorld(w.id);
+      });
+      this.worldSelector.appendChild(btn);
+    }
+
+    // #8 Render Daily 3 Quests Strip
+    const quests = progression.getDailyQuests();
+    this.dailyQuestsList.innerHTML = '';
+    for (const q of quests) {
+      const pill = document.createElement('div');
+      pill.className = `quest-pill${q.claimed ? ' done' : ''}`;
+      pill.innerHTML = `
+        <span class="quest-title">${q.title}</span>
+        <span class="quest-meta">
+          <span>${q.progress} / ${q.target}</span>
+          <span>${q.claimed ? '✓ 已完成' : `+${q.rewardCoins} 🪙`}</span>
+        </span>
+      `;
+      this.dailyQuestsList.appendChild(pill);
+    }
+
+    // #1 Render Shop Sections
+    const equipped = progression.getEquipped();
+    const groups: Array<{ slot: 'flame' | 'gear' | 'shoe'; title: string }> = [
+      { slot: 'flame', title: '🔥 火焰髮色與氣場' },
+      { slot: 'gear', title: '👑 3D 頭飾與披風' },
+      { slot: 'shoe', title: '👟 炫彩跑鞋' },
+    ];
+    this.shopSections.innerHTML = '';
+    for (const grp of groups) {
+      const wrap = document.createElement('div');
+      const heading = document.createElement('h3');
+      heading.className = 'shop-category-title';
+      heading.textContent = grp.title;
+      const grid = document.createElement('div');
+      grid.className = 'shop-grid';
+
+      for (const item of SHOP_ITEMS.filter((i) => i.slot === grp.slot)) {
+        const isUnlocked = progression.isItemUnlocked(item.id);
+        const isEquipped =
+          (item.slot === 'flame' && equipped.flame === item.value) ||
+          (item.slot === 'gear' && equipped.gear === item.value) ||
+          (item.slot === 'shoe' && equipped.shoe === item.value);
+
+        const card = document.createElement('div');
+        card.className = `shop-item-card${isEquipped ? ' equipped' : ''}`;
+        card.innerHTML = `
+          <div class="shop-icon">${item.icon}</div>
+          <div class="shop-name">${item.name}</div>
+          <div class="shop-desc">${item.desc}</div>
+        `;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.shopItem = item.id;
+        if (isEquipped) {
+          btn.className = 'shop-action-btn state-equipped';
+          btn.textContent = '✓ 裝備中';
+        } else if (isUnlocked) {
+          btn.className = 'shop-action-btn state-equip';
+          btn.textContent = '試穿裝備';
+        } else {
+          btn.className = 'shop-action-btn state-buy';
+          btn.textContent = `🪙 ${item.price} 購買`;
+          btn.disabled = wallet < item.price;
+        }
+        btn.addEventListener('click', () => this.callbacks.onBuyOrEquipItem(item.id));
+        card.appendChild(btn);
+        grid.appendChild(card);
+      }
+
+      wrap.appendChild(heading);
+      wrap.appendChild(grid);
+      this.shopSections.appendChild(wrap);
+    }
+
+    // #2 Render 81-Cell Multiplication Sticker Album (1x1..9x9)
+    this.albumGrid.innerHTML = '';
+    for (let a = 1; a <= 9; a++) {
+      for (let b = 1; b <= 9; b++) {
+        const cnt = progression.getMasteryCount(a, b);
+        const cell = document.createElement('div');
+        const tierClass = cnt >= 3 ? 'gold' : cnt > 0 ? 'silver' : '';
+        cell.className = `album-cell${tierClass ? ' ' + tierClass : ''}`;
+        cell.innerHTML = `
+          <strong>${cnt >= 3 ? '★ ' : ''}${a}×${b}</strong>
+          <small>${cnt >= 3 ? `=${a * b}` : `${cnt}/3`}</small>
+        `;
+        this.albumGrid.appendChild(cell);
+      }
+    }
+  }
+
+  public openShopModal(progression: ProgressionManager): void {
+    this.renderProgressionState(progression);
+    this.shopOverlay.classList.add('active');
+    const card = this.shopOverlay.querySelector('.modal-card') as HTMLElement | null;
+    if (card) {
+      animate(card, { opacity: [0.85, 1], scale: [0.94, 1], y: [14, 0] }, { type: 'spring', stiffness: 400, damping: 26 });
+    }
+  }
+
+  public closeShopModal(): void {
+    this.shopOverlay.classList.remove('active');
+  }
+
+  public openAlbumModal(progression: ProgressionManager): void {
+    this.renderProgressionState(progression);
+    this.albumOverlay.classList.add('active');
+    const card = this.albumOverlay.querySelector('.modal-card') as HTMLElement | null;
+    if (card) {
+      animate(card, { opacity: [0.85, 1], scale: [0.94, 1], y: [14, 0] }, { type: 'spring', stiffness: 400, damping: 26 });
+    }
+  }
+
+  public closeAlbumModal(): void {
+    this.albumOverlay.classList.remove('active');
+  }
+
   public showResultReport(
     state: GameState,
     accuracy: number,
     totalCorrect: number,
     totalAnswered: number,
     reviewFacts: string[],
+    progSummary?: ResultProgressionSummary,
   ): void {
     this.hideAllOverlays();
     this.quizBanner.classList.add('hidden');
     this.bossBanner.classList.add('hidden');
 
-    this.byId('result-title-pill').textContent = state.bossDefeated
-      ? '成功擊飛懶惰數字獸 Boss！'
-      : '體感數學挑戰完成！';
+    const isRaidWin = state.config.playMode === 'raid' && state.bossDefeated;
+    this.byId('result-title-pill').textContent = isRaidWin
+      ? '🏆 全班合力擊敗 500HP 巨型魔王！'
+      : state.bossDefeated
+        ? '成功擊飛懶惰數字獸 Boss！'
+        : '體感數學挑戰完成！';
     this.byId('result-sub').textContent = state.bossDefeated
-      ? '頭腦轉數快、體力又爆燈，你係陽光峽谷最強數學跑手！'
+      ? '頭腦轉數快、體力又爆燈，你係最強數學跑手！'
       : '做得好！繼續每日跑一跑、練一練，乘法口訣一定越嚟越熟！';
 
     this.byId('res-math-rank').textContent = state.getMathRankTitle(accuracy, totalAnswered);
@@ -429,11 +626,32 @@ export class HudController {
     this.byId('res-score').textContent = String(state.score);
     this.byId('res-distance').textContent = `${Math.round(state.exercise.distanceMeters)}m`;
 
+    // Progression highlights (Coins banked, New Gold Stickers, Daily Quests, New Ghost PB)
+    this.resultProgressionStrip.innerHTML = '';
+    if (progSummary) {
+      const addBadge = (text: string, extraClass = '') => {
+        const b = document.createElement('span');
+        b.className = `prog-badge${extraClass ? ' ' + extraClass : ''}`;
+        b.textContent = text;
+        this.resultProgressionStrip.appendChild(b);
+      };
+      addBadge(`🪙 +${progSummary.totalCoinsAdded} 金幣存入商店錢包`);
+      if (progSummary.isNewBest) {
+        addBadge('👻 刷新個人最佳幽靈紀錄！', 'badge-ghost');
+      }
+      for (const q of progSummary.completedQuests) {
+        addBadge(`🎯 完成任務：${q.title} (+${q.rewardCoins}🪙)`, 'badge-gold');
+      }
+      for (const fact of progSummary.newlyGoldFacts.slice(0, 3)) {
+        addBadge(`⭐ 解鎖金貼紙：${fact}`, 'badge-gold');
+      }
+    }
+
     this.drawPixelSpriteOnCanvas('result-pixel-crown', 3);
     this.resultScreen.classList.add('active');
     animate(
       this.resultCard,
-      { opacity: [0, 1], scale: [0.9, 1], y: [26, 0] },
+      { opacity: [0.85, 1], scale: [0.92, 1], y: [20, 0] },
       { type: 'spring', stiffness: 320, damping: 24 },
     );
   }
@@ -461,29 +679,50 @@ export class HudController {
     lane: LaneIndex,
     posture: PostureState,
     runIntensity: number,
+    playerLeadOverGhostMeters: number | null = null,
   ): void {
-    const displayTime =
-      state.config.playMode === 'relay'
-        ? Math.ceil(state.relayTimeRemainingSec)
-        : Math.ceil(state.timeRemainingSec);
+    const isTurnMode = state.config.playMode === 'relay' || state.config.playMode === 'raid';
+    const displayTime = isTurnMode
+      ? Math.ceil(state.relayTimeRemainingSec)
+      : Math.ceil(state.timeRemainingSec);
     this.hudTimer.textContent = String(Math.max(0, displayTime));
     this.hudScore.textContent = String(state.score);
     this.hudCoins.textContent = String(state.coins);
     this.hudMonsters.textContent = String(state.monstersDefeated);
 
-    // Streak + Pixel Badge + Fever visual state
-    this.hudStreakChip.classList.toggle('fever', state.feverActive);
-    this.hudStreakText.textContent = state.feverActive
-      ? `FEVER ×${state.streak}!`
-      : `連擊 ×${state.streak}`;
+    // #10 Tiered Combo Evolution Badge (x3 Fever -> x5 Rainbow -> x8 Supernova 3x)
+    const tier = state.getComboTier();
+    this.hudStreakChip.classList.toggle('fever', tier === 3);
+    this.hudStreakChip.classList.toggle('rainbow', tier === 5);
+    this.hudStreakChip.classList.toggle('supernova', tier === 8);
+    this.hudStreakText.textContent =
+      tier === 8
+        ? `超新星 ×${state.streak} (3×)`
+        : tier === 5
+          ? `彩虹共鳴 ×${state.streak}`
+          : tier === 3
+            ? `FEVER ×${state.streak}!`
+            : `連擊 ×${state.streak}`;
     this.drawPixelSpriteOnCanvas('hud-pixel-badge', state.feverActive ? 1 : state.streak >= 2 ? 2 : 0);
 
-    // Relay chip
-    if (state.config.playMode === 'relay') {
+    // Relay / Raid student turn chip
+    if (isTurnMode) {
       this.hudRelayChip.classList.remove('hidden');
-      this.hudRelayText.textContent = `第 ${state.relayStudentIndex} 位同學 · ${state.relayQuestionsThisTurn}/${state.relayMaxQuestionsPerTurn} 題`;
+      const modeTag = state.config.playMode === 'raid' ? '合力團戰' : '接力';
+      this.hudRelayText.textContent = `${modeTag} 第 ${state.relayStudentIndex} 位 · ${state.relayQuestionsThisTurn}/${state.relayMaxQuestionsPerTurn} 題`;
     } else {
       this.hudRelayChip.classList.add('hidden');
+    }
+
+    // #7 Ghost Runner Lead / Lag HUD Chip
+    if (playerLeadOverGhostMeters !== null) {
+      this.hudGhostChip.classList.remove('hidden');
+      const rounded = Math.round(playerLeadOverGhostMeters);
+      const ahead = rounded >= 0;
+      this.hudGhostChip.classList.toggle('behind', !ahead);
+      this.hudGhostText.textContent = ahead ? `領先 +${rounded}m` : `落後 ${rounded}m`;
+    } else {
+      this.hudGhostChip.classList.add('hidden');
     }
 
     // Minimalist Route Progress Bar (Start -> Boss Gate -> Treasure Chest)
@@ -494,14 +733,26 @@ export class HudController {
     // Speed gauge & Exercise telemetry
     const speedPct = Math.round(Math.max(0, Math.min(1, runIntensity)) * 100);
     this.hudSpeedFill.style.width = `${speedPct}%`;
-    this.hudSpeedFill.classList.toggle('fever', state.feverActive || runIntensity > 0.78);
-    this.hudSpeedText.textContent = state.feverActive
-      ? '火焰衝刺!'
-      : runIntensity > 0.75
-        ? '全速衝刺'
-        : runIntensity > 0.35
-          ? '活力慢跑'
-          : '減速緩衝';
+    this.hudSpeedFill.classList.toggle('fever', state.feverActive || runIntensity > 0.74);
+    this.hudSpeedText.textContent =
+      tier === 8
+        ? '超新星極速!'
+        : state.feverActive
+          ? '火焰衝刺!'
+          : runIntensity > 0.84
+            ? '極速愉快衝刺!'
+            : runIntensity > 0.65
+              ? '手腳全速衝刺'
+              : runIntensity > 0.35
+                ? '活力慢跑'
+                : '減速緩衝';
+
+    // #3 Ring Blast Ultimate Gauge Button
+    const blastPct = Math.round(state.ringBlastCharge);
+    const blastReady = state.canFireRingBlast();
+    this.hudBlastFill.style.width = `${blastPct}%`;
+    this.hudBlastPct.textContent = blastReady ? '按此發射!' : `${blastPct}%`;
+    this.btnRingBlast.classList.toggle('ready', blastReady);
 
     this.hudSteps.textContent = String(state.exercise.steps);
     this.hudJumps.textContent = String(state.exercise.jumps);
@@ -510,9 +761,20 @@ export class HudController {
     this.arPostureLabel.textContent = POSTURE_LABELS[posture];
     this.arLaneLabel.textContent = LANE_LABELS[lane];
 
-    // Boss Banner
-    if (state.bossActive && !state.bossDefeated) {
+    // #6 Standard 3-HP Boss Banner & #9 Classroom Co-op 500-HP Raid Boss Banner
+    if (state.config.playMode === 'raid' && !state.bossDefeated) {
       this.bossBanner.classList.remove('hidden');
+      this.bossNameEl.textContent = '🛡️ 全班合力巨型魔王 Raid';
+      this.bossHpDisplay.textContent = `${state.raidBossHp} / ${state.raidBossMaxHp} HP`;
+      this.bossHintEl.textContent = '答對扣 45 血・踩怪獸扣 20 血！';
+      const hpPct = Math.max(0, Math.round((state.raidBossHp / state.raidBossMaxHp) * 100));
+      this.bossChargeFill.style.width = `${hpPct}%`;
+    } else if (state.bossActive && !state.bossDefeated) {
+      this.bossBanner.classList.remove('hidden');
+      const hearts = '❤️'.repeat(state.bossHp) + '🖤'.repeat(Math.max(0, state.bossMaxHp - state.bossHp));
+      this.bossNameEl.textContent = '💤 懶惰數字獸 Boss';
+      this.bossHpDisplay.textContent = hearts;
+      this.bossHintEl.textContent = `快跑蓄力＋答對門扣血（剩 ${state.bossHp} 血）！`;
       this.bossChargeFill.style.width = `${Math.min(100, Math.round(state.bossCharge))}%`;
     } else {
       this.bossBanner.classList.add('hidden');
@@ -524,7 +786,7 @@ export class HudController {
       if (this.lastQuestionId !== activeQuestion.id) {
         this.lastQuestionId = activeQuestion.id;
         this.quizKicker.textContent = activeQuestion.isBossUltimate
-          ? '🔥 終極 Boss 乘法門・撞破擊飛懶惰數字獸！'
+          ? `🔥 Boss 能量攻防戰・答啱射出黃金環扣 Boss 血！`
           : activeQuestion.isReview
             ? '⭐ 錯題強化重溫・今次一定得！'
             : '答題衝刺帶・衝向正確光門！';
@@ -653,6 +915,16 @@ export class HudController {
       this.callbacks.onConfigChange({ ...this.config });
       this.callbacks.onStartGame('fallback');
     });
+
+    // Shop & Album Modal buttons
+    this.byId('btn-close-shop').addEventListener('click', () => this.closeShopModal());
+    this.byId('btn-close-album').addEventListener('click', () => this.closeAlbumModal());
+    this.btnTeacherUnlock.addEventListener('click', () => this.callbacks.onToggleTeacherUnlockAll());
+  }
+
+  public bindModalOpeners(onOpenShop: () => void, onOpenAlbum: () => void): void {
+    this.byId('btn-open-shop').addEventListener('click', onOpenShop);
+    this.byId('btn-open-album').addEventListener('click', onOpenAlbum);
   }
 
   private bindHudInteractions(): void {
@@ -666,6 +938,7 @@ export class HudController {
     this.byId('btn-play-again').addEventListener('click', () => this.callbacks.onPlayAgain());
     this.byId('btn-back-menu').addEventListener('click', () => this.callbacks.onBackToMenu());
     this.byId('btn-hud-menu').addEventListener('click', () => this.callbacks.onBackToMenu());
+    this.btnRingBlast.addEventListener('click', () => this.callbacks.onFireRingBlast());
 
     // Keyboard accessibility for wrong-answer remediation (1/2/3 to pick option, Enter/Space to continue)
     window.addEventListener('keydown', (e) => {
@@ -715,6 +988,8 @@ export class HudController {
     this.teachingOverlay.classList.remove('active');
     this.relayOverlay.classList.remove('active');
     this.resultScreen.classList.remove('active');
+    this.shopOverlay.classList.remove('active');
+    this.albumOverlay.classList.remove('active');
   }
 
   private byId(id: string): HTMLElement {
