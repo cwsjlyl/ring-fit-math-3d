@@ -50,50 +50,217 @@ function mergeParts(items: PartItem[]): THREE.BufferGeometry {
 }
 
 /* ============================================================================
-   1. GLACIER ADVENTURE BIOME PROPS (Nintendo Bright Arctic Aesthetic)
+   1. GLACIER ADVENTURE BIOME PROPS (Concept-Art Bright Pastel Arctic Aesthetic)
    ============================================================================ */
 
 /** Multi-tiered snow-laden pine tree on cool teal-green branches (1 draw call!) */
 export function createSnowPineTreeGeometry(): THREE.BufferGeometry {
   return mergeParts([
     { geo: new THREE.CylinderGeometry(0.24, 0.36, 1.8, 7), color: 0x6b4c3b, pos: [0, 0.9, 0] },
-    // Tier 1 (bottom)
     { geo: new THREE.ConeGeometry(1.85, 2.2, 8), color: 0x1e6f63, pos: [0, 2.5, 0] },
     { geo: new THREE.ConeGeometry(1.55, 1.05, 8), color: 0xf4fbff, pos: [0, 3.18, 0] },
-    // Tier 2 (middle)
     { geo: new THREE.ConeGeometry(1.45, 1.9, 8), color: 0x268574, pos: [0, 4.05, 0] },
     { geo: new THREE.ConeGeometry(1.18, 0.92, 8), color: 0xffffff, pos: [0, 4.65, 0] },
-    // Tier 3 (top)
     { geo: new THREE.ConeGeometry(0.95, 1.45, 8), color: 0x2fa08c, pos: [0, 5.4, 0] },
     { geo: new THREE.ConeGeometry(0.75, 0.85, 8), color: 0xffffff, pos: [0, 5.82, 0] },
   ]);
 }
 
-/** Giant translucent glossy turquoise frozen arch spanning OVER the track! */
+/**
+ * Concept-Art Monumental Translucent Frozen Ice Arch spanning OVER the track:
+ * Layered glacier cliffs, snow-capped top, hanging icicle clusters, glowing cyan >>> boost chevrons,
+ * and overhead suspension cable with hanging glowing cyan icy rings & stars!
+ */
 export function createFrozenIceArchGeometry(): THREE.BufferGeometry {
+  const parts: PartItem[] = [
+    // Layered sculpted glacier cliff pillars left & right
+    { geo: new THREE.CylinderGeometry(1.35, 2.4, 7.2, 6), color: 0x38bdf8, pos: [-6.4, 3.6, 0] },
+    { geo: new THREE.CylinderGeometry(1.35, 2.4, 7.2, 6), color: 0x38bdf8, pos: [6.4, 3.6, 0] },
+    { geo: new THREE.DodecahedronGeometry(2.1, 0), color: 0x7dd3fc, pos: [-7.6, 5.8, -0.4], scale: [1.2, 1.6, 1.0] },
+    { geo: new THREE.DodecahedronGeometry(2.1, 0), color: 0x7dd3fc, pos: [7.6, 5.8, -0.4], scale: [1.2, 1.6, 1.0] },
+    // Snow-capped ledges atop cliff shoulders
+    { geo: new THREE.CylinderGeometry(2.3, 2.0, 0.9, 6), color: 0xf8fafc, pos: [-6.8, 7.2, 0] },
+    { geo: new THREE.CylinderGeometry(2.3, 2.0, 0.9, 6), color: 0xf8fafc, pos: [6.8, 7.2, 0] },
+    // Massive translucent turquoise ice arch spanning over the track + snowy crest
+    { geo: new THREE.TorusGeometry(6.3, 1.05, 6, 18, Math.PI), color: 0x67e8f9, pos: [0, 6.2, 0] },
+    { geo: new THREE.TorusGeometry(6.45, 0.55, 5, 16, Math.PI), color: 0xffffff, pos: [0, 6.85, 0] },
+    // Overhead cable + 2 hanging glowing icy rings & floating blue/gold stars!
+    { geo: new THREE.CylinderGeometry(0.05, 0.05, 12.6, 5), color: 0x94a3b8, pos: [0, 8.9, 2.2], rot: [0, 0, Math.PI * 0.5] },
+    { geo: new THREE.TorusGeometry(0.82, 0.13, 6, 16), color: 0x38bdf8, pos: [-2.1, 7.6, 2.2] },
+    { geo: new THREE.TorusGeometry(0.82, 0.13, 6, 16), color: 0x7dd3fc, pos: [2.1, 7.6, 2.2] },
+    { geo: new THREE.OctahedronGeometry(0.45, 0), color: 0xfde047, pos: [0, 8.1, 2.2] },
+    { geo: new THREE.OctahedronGeometry(0.36, 0), color: 0x7dd3fc, pos: [-4.2, 8.2, 2.2] },
+    { geo: new THREE.OctahedronGeometry(0.36, 0), color: 0x7dd3fc, pos: [4.2, 8.2, 2.2] },
+  ];
+
+  // Clusters of sharp hanging icicles underneath the arch!
+  const icicleXs = [-4.2, -2.9, -1.6, -0.3, 1.1, 2.5, 3.8];
+  for (let i = 0; i < icicleXs.length; i++) {
+    const ix = icicleXs[i];
+    const archY = 6.2 + Math.sqrt(Math.max(1, 6.3 * 6.3 - ix * ix)) - 1.15;
+    const h = 1.35 + (i % 3) * 0.45;
+    parts.push({
+      geo: new THREE.ConeGeometry(0.24 + (i % 2) * 0.08, h, 5),
+      color: i % 2 === 0 ? 0xe0f2fe : 0xbae6fd,
+      pos: [ix, archY - h * 0.35, 0.25],
+      rot: [Math.PI, 0, 0],
+    });
+  }
+
+  // Glowing cyan boost chevrons (>>>) on both inner ice walls!
+  for (let c = 0; c < 3; c++) {
+    const cz = 1.6 - c * 0.72;
+    parts.push(
+      { geo: new THREE.BoxGeometry(0.14, 0.56, 0.22), color: 0x22d3ee, pos: [-5.15, 2.55, cz], rot: [0.65, 0, 0] },
+      { geo: new THREE.BoxGeometry(0.14, 0.56, 0.22), color: 0x22d3ee, pos: [-5.15, 2.15, cz], rot: [-0.65, 0, 0] },
+      { geo: new THREE.BoxGeometry(0.14, 0.56, 0.22), color: 0x22d3ee, pos: [5.15, 2.55, cz], rot: [0.65, 0, 0] },
+      { geo: new THREE.BoxGeometry(0.14, 0.56, 0.22), color: 0x22d3ee, pos: [5.15, 2.15, cz], rot: [-0.65, 0, 0] },
+    );
+  }
+
+  return mergeParts(parts);
+}
+
+/**
+ * Concept-Art Glacier Cozy Landmarks & Wildlife (1 InstancedMesh draw call):
+ * Snow-covered wooden fences, snowflake wooden signpost, cozy warm-amber lantern,
+ * faceted turquoise ice crystals, cute waddling penguin & white snow rabbit on a snowy ledge!
+ */
+export function createGlacierCrystalAndLanternGeometry(): THREE.BufferGeometry {
   return mergeParts([
-    { geo: new THREE.CylinderGeometry(0.85, 1.35, 6.2, 6), color: 0x38bdf8, pos: [-5.6, 3.1, 0] },
-    { geo: new THREE.CylinderGeometry(0.85, 1.35, 6.2, 6), color: 0x38bdf8, pos: [5.6, 3.1, 0] },
-    { geo: new THREE.TorusGeometry(5.6, 0.82, 6, 18, Math.PI), color: 0x7dd3fc, pos: [0, 5.8, 0] },
-    // Hanging icicles & crystalline crest
-    { geo: new THREE.ConeGeometry(0.42, 1.65, 5), color: 0xe0f2fe, pos: [-2.4, 10.2, 0], rot: [Math.PI, 0, 0] },
-    { geo: new THREE.ConeGeometry(0.55, 2.0, 5), color: 0xffffff, pos: [0, 10.6, 0], rot: [Math.PI, 0, 0] },
-    { geo: new THREE.ConeGeometry(0.42, 1.65, 5), color: 0xe0f2fe, pos: [2.4, 10.2, 0], rot: [Math.PI, 0, 0] },
+    // Snowy cliff ledge pedestal
+    { geo: new THREE.CylinderGeometry(1.75, 2.25, 1.35, 7), color: 0x7dd3fc, pos: [0, 0.65, 0] },
+    { geo: new THREE.CylinderGeometry(1.85, 1.8, 0.35, 7), color: 0xf8fafc, pos: [0, 1.38, 0] },
+
+    // Cute Low-Poly Penguin perched on the snowy ledge!
+    { geo: new THREE.CapsuleGeometry(0.28, 0.44, 5, 8), color: 0x1e293b, pos: [-0.45, 1.98, 0.2] },
+    { geo: new THREE.SphereGeometry(0.23, 8, 8), color: 0xffffff, pos: [-0.45, 1.92, 0.36], scale: [0.9, 1.2, 0.6] },
+    { geo: new THREE.ConeGeometry(0.09, 0.24, 5), color: 0xf97316, pos: [-0.45, 2.25, 0.48], rot: [Math.PI * 0.5, 0, 0] },
+    { geo: new THREE.BoxGeometry(0.14, 0.06, 0.2), color: 0xf97316, pos: [-0.57, 1.58, 0.28] },
+    { geo: new THREE.BoxGeometry(0.14, 0.06, 0.2), color: 0xf97316, pos: [-0.33, 1.58, 0.28] },
+
+    // Cute White Snow Rabbit beside the penguin!
+    { geo: new THREE.SphereGeometry(0.24, 8, 8), color: 0xffffff, pos: [0.45, 1.76, 0.25], scale: [0.95, 0.88, 1.1] },
+    { geo: new THREE.SphereGeometry(0.16, 8, 8), color: 0xffffff, pos: [0.45, 2.02, 0.32] },
+    { geo: new THREE.CapsuleGeometry(0.04, 0.22, 4, 6), color: 0xf8fafc, pos: [0.38, 2.28, 0.3], rot: [0, 0, 0.18] },
+    { geo: new THREE.CapsuleGeometry(0.04, 0.22, 4, 6), color: 0xf8fafc, pos: [0.52, 2.28, 0.3], rot: [0, 0, -0.18] },
+    { geo: new THREE.SphereGeometry(0.07, 6, 6), color: 0xf1f5f9, pos: [0.45, 1.76, -0.02] },
+
+    // Faceted turquoise ice crystals beside the ledge
+    { geo: new THREE.OctahedronGeometry(0.85, 0), color: 0x38bdf8, pos: [-1.45, 1.1, -0.35], scale: [0.7, 1.6, 0.7] },
+    { geo: new THREE.OctahedronGeometry(0.58, 0), color: 0xbae6fd, pos: [-2.05, 0.72, -0.1], rot: [0.15, 0.2, 0.35], scale: [0.6, 1.25, 0.6] },
+
+    // Rustic wooden signpost with white snowflake badge + snow cap
+    { geo: new THREE.CylinderGeometry(0.1, 0.13, 1.85, 6), color: 0x8d5b3c, pos: [1.55, 0.92, 0.5] },
+    { geo: new THREE.BoxGeometry(1.05, 0.42, 0.12), color: 0xa16207, pos: [1.55, 1.52, 0.5] },
+    { geo: new THREE.OctahedronGeometry(0.15, 0), color: 0xffffff, pos: [1.55, 1.52, 0.59], scale: [1, 1, 0.3] },
+    { geo: new THREE.BoxGeometry(1.08, 0.12, 0.16), color: 0xffffff, pos: [1.55, 1.76, 0.5] },
+
+    // Cozy warm-amber glowing arctic lantern post + snow-covered wooden fence rail!
+    { geo: new THREE.CylinderGeometry(0.1, 0.14, 2.5, 6), color: 0x7c4d32, pos: [0.95, 2.45, -0.4] },
+    { geo: new THREE.BoxGeometry(0.6, 0.1, 0.12), color: 0x7c4d32, pos: [0.72, 3.55, -0.4] },
+    { geo: new THREE.OctahedronGeometry(0.28, 0), color: 0xffcf40, pos: [0.48, 3.28, -0.4] },
+    { geo: new THREE.BoxGeometry(2.1, 0.16, 0.12), color: 0x8d5b3c, pos: [-0.2, 0.65, 1.45] },
+    { geo: new THREE.BoxGeometry(2.15, 0.12, 0.16), color: 0xffffff, pos: [-0.2, 0.78, 1.45] },
   ]);
 }
 
-/** Faceted turquoise ice crystal cluster + cozy warm amber frosty lantern post */
-export function createGlacierCrystalAndLanternGeometry(): THREE.BufferGeometry {
-  return mergeParts([
-    // Faceted ice crystal cluster
-    { geo: new THREE.OctahedronGeometry(0.95, 0), color: 0x38bdf8, pos: [0, 1.15, 0], scale: [0.75, 1.65, 0.75] },
-    { geo: new THREE.OctahedronGeometry(0.68, 0), color: 0x7dd3fc, pos: [-0.68, 0.72, 0.25], rot: [0.15, 0.2, 0.35], scale: [0.65, 1.3, 0.65] },
-    { geo: new THREE.OctahedronGeometry(0.62, 0), color: 0xbae6fd, pos: [0.65, 0.65, -0.18], rot: [-0.15, 0, -0.32], scale: [0.6, 1.2, 0.6] },
-    // Cozy wooden arctic lantern post with warm amber glow for color contrast!
-    { geo: new THREE.CylinderGeometry(0.12, 0.16, 2.4, 6), color: 0x8d5b3c, pos: [1.35, 1.2, 0.35] },
-    { geo: new THREE.BoxGeometry(0.65, 0.12, 0.14), color: 0x8d5b3c, pos: [1.1, 2.28, 0.35] },
-    { geo: new THREE.OctahedronGeometry(0.28, 0), color: 0xffcf40, pos: [0.85, 1.98, 0.35] },
+/**
+ * Concept-Art Glacier Wooden Rope Suspension Bridge over the Glacial River + Floating Ice Floes!
+ */
+export function createGlacierBridgeAndFloesGeometry(): THREE.BufferGeometry {
+  const parts: PartItem[] = [
+    // Bridge end posts on left & right banks of the river
+    { geo: new THREE.CylinderGeometry(0.22, 0.26, 2.6, 6), color: 0x7c4d32, pos: [-6.6, 1.3, -1.2] },
+    { geo: new THREE.CylinderGeometry(0.22, 0.26, 2.6, 6), color: 0x7c4d32, pos: [-6.6, 1.3, 1.2] },
+    { geo: new THREE.CylinderGeometry(0.22, 0.26, 2.6, 6), color: 0x7c4d32, pos: [6.6, 1.3, -1.2] },
+    { geo: new THREE.CylinderGeometry(0.22, 0.26, 2.6, 6), color: 0x7c4d32, pos: [6.6, 1.3, 1.2] },
+    // Suspension rope cables
+    { geo: new THREE.CylinderGeometry(0.06, 0.06, 13.4, 5), color: 0xd6b88e, pos: [0, 2.15, -1.2], rot: [0, 0, Math.PI * 0.5] },
+    { geo: new THREE.CylinderGeometry(0.06, 0.06, 13.4, 5), color: 0xd6b88e, pos: [0, 2.15, 1.2], rot: [0, 0, Math.PI * 0.5] },
+  ];
+  // Curved wooden bridge planks
+  for (let p = -5; p <= 5; p++) {
+    const px = p * 1.15;
+    const sag = -Math.cos((p / 5) * Math.PI * 0.5) * 0.45 + 0.95;
+    parts.push({ geo: new THREE.BoxGeometry(0.85, 0.14, 2.2), color: p % 2 === 0 ? 0x9c6644 : 0xb07d56, pos: [px, sag, 0] });
+  }
+  // Drifting flat white-topped floating ice floes in the glacial river!
+  parts.push(
+    { geo: new THREE.CylinderGeometry(2.1, 1.85, 0.45, 7), color: 0x7dd3fc, pos: [-2.4, 0.1, 5.5] },
+    { geo: new THREE.CylinderGeometry(2.05, 2.05, 0.16, 7), color: 0xffffff, pos: [-2.4, 0.34, 5.5] },
+    { geo: new THREE.CylinderGeometry(1.55, 1.35, 0.4, 6), color: 0x7dd3fc, pos: [2.2, 0.1, -6.0] },
+    { geo: new THREE.CylinderGeometry(1.5, 1.5, 0.14, 6), color: 0xffffff, pos: [2.2, 0.32, -6.0] },
+    { geo: new THREE.CylinderGeometry(1.25, 1.1, 0.35, 6), color: 0xbae6fd, pos: [0.4, 0.08, 11.5] },
+    { geo: new THREE.CylinderGeometry(1.2, 1.2, 0.14, 6), color: 0xffffff, pos: [0.4, 0.28, 11.5] },
+  );
+  return mergeParts(parts);
+}
+
+/**
+ * Concept-Art Towering Frozen Waterfall + Glowing Blue Ice Cave Tunnel carved into the cliffside!
+ */
+export function createGlacierWaterfallAndCaveGroup(uTime: { value: number }): THREE.Group {
+  const group = new THREE.Group();
+  const cliffGeo = mergeParts([
+    // Left cliff housing the glowing blue ice cave tunnel
+    { geo: new THREE.CylinderGeometry(7.5, 12.0, 22, 7), color: 0x38bdf8, pos: [-16, 10, -4] },
+    { geo: new THREE.CylinderGeometry(8.0, 7.6, 2.2, 7), color: 0xf8fafc, pos: [-16, 21.5, -4] },
+    // Glowing blue Ice Cave Tunnel archway opening!
+    { geo: new THREE.TorusGeometry(4.4, 1.35, 6, 14, Math.PI), color: 0x0ea5e9, pos: [-14, 3.2, 4.8] },
+    { geo: new THREE.CircleGeometry(3.6, 12), color: 0x0284c7, pos: [-14, 3.6, 4.2] },
+    { geo: new THREE.CircleGeometry(2.1, 10), color: 0x67e8f9, pos: [-14, 3.6, 4.35] },
+    // Right waterfall cliffs flanking the frozen cascade
+    { geo: new THREE.CylinderGeometry(8.5, 13.5, 28, 7), color: 0x7dd3fc, pos: [11, 13, -4] },
+    { geo: new THREE.CylinderGeometry(8.5, 13.5, 26, 7), color: 0x38bdf8, pos: [27, 12, -4] },
+    { geo: new THREE.CylinderGeometry(9.0, 8.6, 2.4, 7), color: 0xffffff, pos: [11, 27.5, -4] },
+    { geo: new THREE.CylinderGeometry(9.0, 8.6, 2.4, 7), color: 0xffffff, pos: [27, 25.5, -4] },
+    // Mist foam mounds at base of frozen waterfall
+    { geo: new THREE.DodecahedronGeometry(3.4, 1), color: 0xf0f9ff, pos: [19, 1.2, 3.2], scale: [1.9, 0.7, 1.2] },
   ]);
+  group.add(
+    new THREE.Mesh(
+      cliffGeo,
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.22,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 0.2,
+        flatShading: true,
+      }),
+    ),
+  );
+
+  // Shimmering animated Glacial Waterfall curtain
+  const wfMat = new THREE.ShaderMaterial({
+    transparent: true,
+    uniforms: { uTime },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        float flow = sin(vUv.y * 26.0 + uTime * 8.5 + sin(vUv.x * 14.0) * 1.4) * 0.5 + 0.5;
+        float streaks = smoothstep(0.55, 0.94, flow);
+        float foam = smoothstep(0.26, 0.0, vUv.y);
+        float edge = smoothstep(0.0, 0.16, vUv.x) * smoothstep(1.0, 0.84, vUv.x);
+        vec3 col = mix(vec3(0.32, 0.85, 1.0), vec3(0.97, 0.99, 1.0), clamp(streaks * 0.7 + foam * 0.85, 0.0, 1.0));
+        gl_FragColor = vec4(col, edge * 0.92);
+      }
+    `,
+  });
+  const wfCurtain = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 27), wfMat);
+  wfCurtain.position.set(19, 13.5, 1.2);
+  group.add(wfCurtain);
+
+  group.position.set(0, -0.2, -122);
+  return group;
 }
 
 /** Shimmering stylized Aurora Borealis ribbon floating high in the Glacier sky */
@@ -137,49 +304,156 @@ export function createAuroraRibbonMesh(uTime: { value: number }): THREE.Mesh {
 }
 
 /* ============================================================================
-   2. VOLCANO ADVENTURE BIOME PROPS (Upbeat Ring Fit Warm Orange + Violet Shadows)
+   2. VOLCANO ADVENTURE BIOME PROPS (Concept-Art Erupting Volcano + Basalt Cliffs)
    ============================================================================ */
 
-/** Massive smoking volcano crater landmark on the distant horizon (1 draw call!) */
+/**
+ * Concept-Art Massive Erupting Volcano Cone on Horizon:
+ * Glowing molten lava fissures streaming down flanks + sunlit-lit billowing volumetric smoke plume!
+ */
 export function createVolcanoCraterVistaGeometry(): THREE.BufferGeometry {
   return mergeParts([
-    // Sculpted terracotta-violet volcanic cone
-    { geo: new THREE.CylinderGeometry(11.5, 36, 44, 10), color: 0x6b3248, pos: [0, 20, 0] },
-    { geo: new THREE.CylinderGeometry(10.5, 18, 16, 10), color: 0x9a3d42, pos: [0, 34, 0] },
-    // Glowing golden-orange caldera lava rim & magma spillways
-    { geo: new THREE.TorusGeometry(10.8, 1.65, 6, 16), color: 0xff9f1c, pos: [0, 42, 0], rot: [Math.PI * 0.5, 0, 0] },
-    { geo: new THREE.CylinderGeometry(9.6, 9.6, 1.2, 12), color: 0xfff07a, pos: [0, 41.8, 0] },
-    // Stylized puffy peach-amber steam plumes rising above crater
-    { geo: new THREE.DodecahedronGeometry(6.8, 1), color: 0xfdba74, pos: [-3, 50, 0] },
-    { geo: new THREE.DodecahedronGeometry(8.2, 1), color: 0xffedd5, pos: [4, 57, -2] },
-    { geo: new THREE.DodecahedronGeometry(6.2, 1), color: 0xfed7aa, pos: [11, 63, -4] },
+    // Sculpted terracotta-violet volcanic mountain cone
+    { geo: new THREE.CylinderGeometry(10.5, 42, 48, 12), color: 0x5c2c42, pos: [0, 22, 0] },
+    { geo: new THREE.CylinderGeometry(10.2, 20, 18, 12), color: 0x8a3842, pos: [0, 37, 0] },
+    // Glowing molten lava fissures streaming down the volcano slopes!
+    { geo: new THREE.BoxGeometry(2.2, 34, 2.2), color: 0xff8c00, pos: [-9.5, 24, 15.5], rot: [-0.46, 0.32, 0.38] },
+    { geo: new THREE.BoxGeometry(1.8, 30, 1.8), color: 0xffd166, pos: [4.5, 25, 17.2], rot: [-0.52, -0.22, -0.28] },
+    { geo: new THREE.BoxGeometry(2.0, 26, 2.0), color: 0xff6b1a, pos: [14.0, 20, 14.5], rot: [-0.42, -0.5, -0.45] },
+    // Glowing golden-orange caldera lava rim & bright magma core
+    { geo: new THREE.TorusGeometry(10.6, 1.8, 6, 16), color: 0xff9f1c, pos: [0, 45.5, 0], rot: [Math.PI * 0.5, 0, 0] },
+    { geo: new THREE.CylinderGeometry(9.6, 9.6, 1.4, 12), color: 0xfff380, pos: [0, 45.2, 0] },
+    // Billowing, sunlit-lit volumetric smoke plume towering over the crater!
+    { geo: new THREE.DodecahedronGeometry(8.5, 1), color: 0x7c4a58, pos: [-5, 55, 0] },
+    { geo: new THREE.DodecahedronGeometry(11.5, 1), color: 0x9d5c63, pos: [3, 63, -2] },
+    { geo: new THREE.DodecahedronGeometry(10.0, 1), color: 0xfdba74, pos: [13, 68, -4] },
+    { geo: new THREE.DodecahedronGeometry(9.2, 1), color: 0x6b3e52, pos: [-14, 65, -3] },
+    { geo: new THREE.DodecahedronGeometry(8.0, 1), color: 0xffedd5, pos: [21, 72, -5] },
   ]);
 }
 
-/** Towering hexagonal basalt rock columns + glowing floating ember shrine */
-export function createHexBasaltColumnsGeometry(): THREE.BufferGeometry {
+/**
+ * Concept-Art Weathered Stone Arch Bridge + Rustic Wooden Scaffolding Towers + Overhead Gold Stars & Rings!
+ */
+export function createVolcanoArchAndScaffoldGeometry(): THREE.BufferGeometry {
   return mergeParts([
-    { geo: new THREE.CylinderGeometry(1.1, 1.25, 7.6, 6), color: 0x542c44, pos: [0, 3.8, 0] },
-    { geo: new THREE.CylinderGeometry(0.95, 1.1, 5.4, 6), color: 0x6e374e, pos: [-1.45, 2.7, 0.7] },
-    { geo: new THREE.CylinderGeometry(0.88, 1.0, 4.2, 6), color: 0x7c4048, pos: [1.35, 2.1, -0.55] },
-    // Glowing golden magma shrine crystal floating atop center column!
-    { geo: new THREE.OctahedronGeometry(0.82, 0), color: 0xffb703, pos: [0, 9.1, 0] },
-    { geo: new THREE.TorusGeometry(1.15, 0.14, 6, 18), color: 0xff6b1a, pos: [0, 9.1, 0], rot: [0.45, 0.3, 0] },
+    // Ancient weathered basalt stone arch spanning over/beside the track
+    { geo: new THREE.CylinderGeometry(1.25, 1.85, 6.8, 7), color: 0x523144, pos: [-6.6, 3.4, 0] },
+    { geo: new THREE.CylinderGeometry(1.25, 1.85, 6.8, 7), color: 0x523144, pos: [6.6, 3.4, 0] },
+    { geo: new THREE.TorusGeometry(6.5, 1.05, 6, 16, Math.PI), color: 0x683e52, pos: [0, 6.4, 0] },
+    // Rustic wooden scaffolding tower perched on the left cliff
+    { geo: new THREE.CylinderGeometry(0.16, 0.2, 9.5, 6), color: 0x8b5a2b, pos: [-10.8, 4.75, -1.4] },
+    { geo: new THREE.CylinderGeometry(0.16, 0.2, 9.5, 6), color: 0x8b5a2b, pos: [-8.2, 4.75, -1.4] },
+    { geo: new THREE.CylinderGeometry(0.16, 0.2, 9.5, 6), color: 0x8b5a2b, pos: [-10.8, 4.75, 1.2] },
+    { geo: new THREE.CylinderGeometry(0.16, 0.2, 9.5, 6), color: 0x8b5a2b, pos: [-8.2, 4.75, 1.2] },
+    { geo: new THREE.BoxGeometry(3.2, 0.28, 3.2), color: 0xa47148, pos: [-9.5, 6.2, -0.1] },
+    { geo: new THREE.BoxGeometry(3.2, 0.28, 3.2), color: 0xa47148, pos: [-9.5, 9.2, -0.1] },
+    // Overhead rope cable + suspended glowing gold stars & hanging adventure rings!
+    { geo: new THREE.CylinderGeometry(0.05, 0.05, 14.5, 5), color: 0xd6b88e, pos: [0, 8.8, 2.4], rot: [0, 0, Math.PI * 0.5] },
+    { geo: new THREE.OctahedronGeometry(0.46, 0), color: 0xffe066, pos: [-3.4, 8.9, 2.4] },
+    { geo: new THREE.OctahedronGeometry(0.46, 0), color: 0xffe066, pos: [-1.1, 8.9, 2.4] },
+    { geo: new THREE.OctahedronGeometry(0.46, 0), color: 0xffe066, pos: [1.1, 8.9, 2.4] },
+    { geo: new THREE.OctahedronGeometry(0.46, 0), color: 0xffe066, pos: [3.4, 8.9, 2.4] },
+    { geo: new THREE.TorusGeometry(0.68, 0.11, 6, 16), color: 0xffb703, pos: [-2.2, 7.6, 2.4] },
+    { geo: new THREE.TorusGeometry(0.68, 0.11, 6, 16), color: 0xffb703, pos: [2.2, 7.6, 2.4] },
   ]);
 }
 
-/** Roadside obsidian boulder + charred twisted deadwood + fiery orange/gold volcanic ferns */
+/**
+ * Concept-Art Tiered Hexagonal Basalt Columns + Floating Volcanic Rock Islands + Glowing Boost Chevrons (>>>)!
+ */
+export function createHexBasaltColumnsGeometry(): THREE.BufferGeometry {
+  const parts: PartItem[] = [
+    // Tiered hexagonal basalt column cluster
+    { geo: new THREE.CylinderGeometry(1.15, 1.32, 8.2, 6), color: 0x4f2b42, pos: [0, 4.1, 0] },
+    { geo: new THREE.CylinderGeometry(0.98, 1.15, 5.8, 6), color: 0x673850, pos: [-1.5, 2.9, 0.7] },
+    { geo: new THREE.CylinderGeometry(0.92, 1.05, 4.4, 6), color: 0x7a4250, pos: [1.4, 2.2, -0.55] },
+    // Glowing golden magma shrine crystal floating atop center column
+    { geo: new THREE.OctahedronGeometry(0.82, 0), color: 0xffb703, pos: [0, 9.6, 0] },
+    { geo: new THREE.TorusGeometry(1.15, 0.14, 6, 18), color: 0xff6b1a, pos: [0, 9.6, 0], rot: [0.45, 0.3, 0] },
+    // Floating volcanic rock island hovering over the magma!
+    { geo: new THREE.ConeGeometry(1.55, 2.6, 6), color: 0x4a253b, pos: [3.2, 5.4, 2.5], rot: [Math.PI, 0, 0] },
+    { geo: new THREE.CylinderGeometry(1.6, 1.55, 0.45, 6), color: 0x7a4250, pos: [3.2, 6.8, 2.5] },
+  ];
+  // Glowing amber-orange & cyan boost chevrons (>>>) carved into the basalt cliff wall!
+  for (let c = 0; c < 3; c++) {
+    const col = c === 1 ? 0x22d3ee : 0xff9f1c;
+    const cz = 1.6 - c * 0.75;
+    parts.push(
+      { geo: new THREE.BoxGeometry(0.18, 0.62, 0.24), color: col, pos: [1.65, 2.7, cz], rot: [0.65, 0, 0] },
+      { geo: new THREE.BoxGeometry(0.18, 0.62, 0.24), color: col, pos: [1.65, 2.25, cz], rot: [-0.65, 0, 0] },
+    );
+  }
+  return mergeParts(parts);
+}
+
+/**
+ * Concept-Art Roadside Circular Steam/Geyser Vent + Obsidian Boulder + Magma Crystal + Fiery Ferns!
+ */
 export function createVolcanicPropsGeometry(): THREE.BufferGeometry {
   return mergeParts([
-    // Obsidian boulder
-    { geo: new THREE.DodecahedronGeometry(0.95, 0), color: 0x3f2338, pos: [0, 0.55, 0], scale: [1.2, 0.85, 1.0] },
-    // Glowing magma crystal jutting from rock
-    { geo: new THREE.OctahedronGeometry(0.45, 0), color: 0xff9f1c, pos: [0.45, 1.1, 0.2], scale: [0.65, 1.5, 0.65] },
-    // Fiery spiky orange/gold volcanic fern fronds
-    { geo: new THREE.ConeGeometry(0.24, 1.25, 4), color: 0xf97316, pos: [-0.75, 0.65, 0.35], rot: [0.35, 0, 0.55] },
-    { geo: new THREE.ConeGeometry(0.22, 1.1, 4), color: 0xfacc15, pos: [-0.55, 0.72, -0.25], rot: [-0.35, 0.2, 0.35] },
-    { geo: new THREE.ConeGeometry(0.22, 1.15, 4), color: 0xfb7185, pos: [0.85, 0.62, -0.28], rot: [-0.25, 0, -0.5] },
+    // Circular metallic steam/geyser vent nozzle along track edge!
+    { geo: new THREE.CylinderGeometry(0.75, 0.92, 0.5, 10), color: 0x64748b, pos: [0, 0.25, 0] },
+    { geo: new THREE.TorusGeometry(0.62, 0.14, 6, 12), color: 0x94a3b8, pos: [0, 0.52, 0], rot: [Math.PI * 0.5, 0, 0] },
+    { geo: new THREE.CylinderGeometry(0.46, 0.46, 0.12, 10), color: 0xffa62b, pos: [0, 0.5, 0] },
+    // Puffing white-cream steam cloud rising from the geyser vent
+    { geo: new THREE.DodecahedronGeometry(0.42, 0), color: 0xfff7ed, pos: [0, 1.35, 0] },
+    { geo: new THREE.DodecahedronGeometry(0.58, 0), color: 0xffedd5, pos: [0.1, 2.15, -0.05] },
+    // Obsidian boulder + glowing magma crystal + fiery spiky volcanic ferns
+    { geo: new THREE.DodecahedronGeometry(0.85, 0), color: 0x3f2338, pos: [1.35, 0.5, -0.35], scale: [1.2, 0.85, 1.0] },
+    { geo: new THREE.OctahedronGeometry(0.42, 0), color: 0xff9f1c, pos: [1.65, 1.05, -0.15], scale: [0.65, 1.5, 0.65] },
+    { geo: new THREE.ConeGeometry(0.22, 1.15, 4), color: 0xf97316, pos: [-1.05, 0.6, 0.35], rot: [0.35, 0, 0.55] },
+    { geo: new THREE.ConeGeometry(0.2, 1.05, 4), color: 0xfacc15, pos: [-0.85, 0.68, -0.25], rot: [-0.35, 0.2, 0.35] },
   ]);
+}
+
+/**
+ * Concept-Art Flowing Lava Waterfall cascading down dark basalt cliffs into the glowing magma river!
+ */
+export function createVolcanoLavaWaterfallGroup(uTime: { value: number }): THREE.Group {
+  const group = new THREE.Group();
+  const cliffGeo = mergeParts([
+    { geo: new THREE.CylinderGeometry(8.0, 12.5, 24, 7), color: 0x4b2439, pos: [-11, 11, -3] },
+    { geo: new THREE.CylinderGeometry(8.0, 12.5, 22, 7), color: 0x5c2c42, pos: [11, 10, -3] },
+    { geo: new THREE.DodecahedronGeometry(4.2, 1), color: 0xffb703, pos: [0, 1.0, 2.5], scale: [1.8, 0.6, 1.1] },
+  ]);
+  group.add(
+    new THREE.Mesh(
+      cliffGeo,
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, flatShading: true }),
+    ),
+  );
+
+  const lavaMat = new THREE.ShaderMaterial({
+    transparent: true,
+    uniforms: { uTime },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        float flow = sin(vUv.y * 24.0 + uTime * 7.2 + sin(vUv.x * 12.0) * 1.6) * 0.5 + 0.5;
+        float core = smoothstep(0.55, 0.96, flow);
+        float edge = smoothstep(0.0, 0.16, vUv.x) * smoothstep(1.0, 0.84, vUv.x);
+        vec3 col = mix(vec3(0.95, 0.25, 0.06), vec3(1.0, 0.68, 0.12), flow);
+        col = mix(col, vec3(1.0, 0.97, 0.72), core * 0.85);
+        gl_FragColor = vec4(col, edge * 0.96);
+      }
+    `,
+  });
+  const curtain = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 23), lavaMat);
+  curtain.position.set(0, 11.5, 1.2);
+  group.add(curtain);
+
+  group.position.set(19, -0.2, -116);
+  group.rotation.y = -0.24;
+  return group;
 }
 
 /* ============================================================================

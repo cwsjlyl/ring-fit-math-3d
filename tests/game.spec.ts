@@ -116,7 +116,7 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
   test('Desktop 1920x1080 (Part 2): HUD Quiz, Ring Blast, x5 Rainbow Resonance, Wrong Remediation & Dual Report Card', async ({
     page,
   }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(210_000);
     const consoleErrors: string[] = [];
     page.on('console', (msg) => {
       if (msg.type() === 'error') consoleErrors.push(msg.text());

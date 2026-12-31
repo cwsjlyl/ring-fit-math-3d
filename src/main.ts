@@ -793,8 +793,15 @@ class RingFitMathApp {
           this.state.exercise.steps += input.stepDelta;
         }
 
-        // Dynamic energetic synth pulse (escalates at x3 Fever, x5 Rainbow, x8 Supernova)
-        this.audio.tickMusic(dt, true, this.state.feverActive, input.runIntensity, this.state.streak);
+        // Dynamic energetic biome-specific BGM (Canyon / Glacier / Volcano / Galaxy)
+        this.audio.tickMusic(
+          dt,
+          true,
+          this.state.feverActive,
+          input.runIntensity,
+          this.state.streak,
+          this.progression.getSelectedWorld(),
+        );
 
         // Timers & Boss activation
         this.state.elapsedSec += dt;

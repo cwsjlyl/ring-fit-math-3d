@@ -324,9 +324,35 @@ export class AudioManager {
     }
   }
 
+  private synthPercussion(startTime: number, kind: 'kick' | 'tom' | 'shaker'): void {
+    if (!this.ctx || !this.masterGain) return;
+    if (kind === 'kick' || kind === 'tom') {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      const startFreq = kind === 'kick' ? 135 : 195;
+      const endFreq = kind === 'kick' ? 42 : 92;
+      osc.frequency.setValueAtTime(startFreq, startTime);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, startTime + 0.11);
+      gain.gain.setValueAtTime(kind === 'kick' ? 0.13 : 0.1, startTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.12);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(startTime);
+      osc.stop(startTime + 0.13);
+    } else {
+      // Crisp metallic sleigh-bell / hi-hat tick
+      this.synthTone(startTime, 5200, 0.032, 'triangle', 0.024);
+      this.synthTone(startTime, 7400, 0.026, 'sine', 0.018);
+    }
+  }
+
   /**
-   * Lightweight energetic synth beat during active runs that speeds up
-   * and shifts into a bright sparkling arpeggio during Fever Mode (3+ combo).
+   * 4 Unique World Background Music Soundtracks (16-step musical loops):
+   * - canyon:  Upbeat Sunny Nintendo Adventure (C-Major bouncy marimba & brassy bass)
+   * - glacier: Sparkling Winter Wonderland (F-Lydian crystalline celesta bells & sleigh-bell pulse)
+   * - volcano: Heroic Volcanic Tribal Groove (D-Dorian driving synth-brass & tribal toms)
+   * - galaxy:  Cosmic Starlight Synthwave (A-Minor lush space arpeggios & deep sub-bass)
    */
   public tickMusic(
     dt: number,
@@ -334,43 +360,101 @@ export class AudioManager {
     feverActive: boolean,
     runIntensity: number,
     comboStreak = 0,
+    worldId: 'canyon' | 'glacier' | 'volcano' | 'galaxy' = 'canyon',
   ): void {
     if (!active || this.muted || !this.ctx || !this.masterGain || this.ctx.state !== 'running') {
       return;
     }
+    const baseTempo =
+      worldId === 'volcano'
+        ? 0.25
+        : worldId === 'glacier'
+          ? 0.29
+          : worldId === 'galaxy'
+            ? 0.27
+            : 0.28;
     const interval =
       comboStreak >= 8
-        ? 0.17
+        ? baseTempo * 0.64
         : feverActive
-          ? 0.21
-          : Math.max(0.28, 0.42 - runIntensity * 0.11);
+          ? baseTempo * 0.76
+          : Math.max(baseTempo * 0.85, baseTempo * 1.24 - runIntensity * 0.09);
+
     this.musicTimer -= dt;
     if (this.musicTimer > 0) return;
     this.musicTimer = interval;
 
     const now = this.ctx.currentTime;
-    const step = this.musicStep % 8;
+    const step = this.musicStep % 16;
     this.musicStep += 1;
 
-    // Soft rhythmic kick/bass pulse
-    const bassPattern = feverActive
-      ? [196.0, 246.94, 293.66, 246.94, 220.0, 261.63, 329.63, 293.66]
-      : [130.81, 130.81, 164.81, 196.0, 146.83, 146.83, 196.0, 164.81];
-    this.synthTone(now, bassPattern[step], 0.11, 'triangle', feverActive ? 0.095 : 0.065);
+    if (worldId === 'glacier') {
+      // ❄️ Glacier: F-Lydian glistening celesta bells + airy chime + sleigh-bell rhythm
+      const bass = [174.61, 0, 261.63, 0, 196.0, 0, 293.66, 0, 164.81, 0, 246.94, 0, 174.61, 0, 220.0, 0];
+      const bells = [
+        698.46, 880.0, 1046.5, 987.77, 880.0, 698.46, 783.99, 1046.5,
+        1174.66, 1046.5, 880.0, 783.99, 698.46, 880.0, 1046.5, 1396.91,
+      ];
+      if (bass[step] > 0) this.synthTone(now, bass[step], 0.24, 'sine', 0.068);
+      this.synthTone(now, bells[step], 0.22, 'sine', feverActive ? 0.072 : 0.052);
+      if (step % 2 === 0) this.synthTone(now + 0.015, bells[step] * 2, 0.14, 'triangle', 0.022);
+      if (step % 2 === 1) this.synthPercussion(now, 'shaker');
+    } else if (worldId === 'volcano') {
+      // 🌋 Volcano: D-Dorian heroic driving synth-brass + tribal toms + energetic bass
+      const bass = [
+        146.83, 146.83, 174.61, 146.83, 196.0, 196.0, 220.0, 196.0,
+        130.81, 130.81, 164.81, 146.83, 174.61, 196.0, 220.0, 146.83,
+      ];
+      const brass = [
+        587.33, 0, 659.25, 698.46, 783.99, 0, 698.46, 659.25,
+        523.25, 0, 587.33, 659.25, 698.46, 783.99, 880.0, 0,
+      ];
+      this.synthTone(now, bass[step], 0.14, 'sawtooth', feverActive ? 0.06 : 0.045);
+      this.synthTone(now, bass[step] * 0.5, 0.14, 'triangle', 0.06);
+      if (brass[step] > 0) {
+        this.synthTone(now, brass[step], 0.16, 'triangle', feverActive ? 0.08 : 0.062);
+      }
+      if (step % 4 === 0) this.synthPercussion(now, 'kick');
+      if (step % 4 === 2 || step === 15) this.synthPercussion(now, 'tom');
+    } else if (worldId === 'galaxy') {
+      // 🌌 Galaxy: A-Minor cosmic synthwave arpeggio + deep warm sub-bass
+      const bass = [
+        110.0, 0, 110.0, 164.81, 130.81, 0, 130.81, 196.0,
+        146.83, 0, 146.83, 220.0, 164.81, 0, 196.0, 164.81,
+      ];
+      const arp = [
+        440.0, 523.25, 659.25, 880.0, 523.25, 659.25, 783.99, 1046.5,
+        587.33, 698.46, 880.0, 1174.66, 659.25, 783.99, 987.77, 1318.51,
+      ];
+      if (bass[step] > 0) this.synthTone(now, bass[step], 0.2, 'triangle', 0.08);
+      this.synthTone(now, arp[step], 0.17, 'sine', 0.058);
+      this.synthTone(now + 0.02, arp[step] * 0.5, 0.15, 'triangle', 0.032);
+      if (step % 4 === 0) this.synthPercussion(now, 'kick');
+      if (step % 4 === 2) this.synthPercussion(now, 'shaker');
+    } else {
+      // ☀️ Canyon (Meadow): Upbeat C-Major Nintendo Ring Fit adventure marimba + lively beat
+      const bass = [
+        130.81, 0, 196.0, 0, 164.81, 0, 196.0, 164.81,
+        146.83, 0, 220.0, 0, 196.0, 0, 246.94, 196.0,
+      ];
+      const lead = [
+        523.25, 659.25, 783.99, 0, 880.0, 783.99, 659.25, 523.25,
+        587.33, 659.25, 783.99, 880.0, 1046.5, 0, 880.0, 783.99,
+      ];
+      if (bass[step] > 0) this.synthTone(now, bass[step], 0.14, 'triangle', feverActive ? 0.088 : 0.068);
+      if (lead[step] > 0) this.synthTone(now, lead[step], 0.13, 'triangle', feverActive ? 0.078 : 0.055);
+      if (step % 4 === 0) this.synthPercussion(now, 'kick');
+      if (step % 2 === 1) this.synthPercussion(now, 'shaker');
+    }
 
-    // Sparkling athletic marimba melody on Fever / Rainbow (x5) / Supernova (x8)
-    if (feverActive) {
-      const sparkle = [523.25, 659.25, 783.99, 1046.5, 880.0, 783.99, 659.25, 783.99];
-      this.synthTone(now, sparkle[step], 0.12, 'sine', 0.075);
-      if (comboStreak >= 5) {
-        this.synthTone(now + 0.02, sparkle[step] * 1.5, 0.1, 'triangle', 0.05);
+    // Extra harmonic sparkle on Fever (x3), Rainbow (x5) & Supernova (x8)
+    if (feverActive && step % 2 === 0) {
+      const sparkle = [1046.5, 1174.66, 1318.51, 1567.98];
+      const f = sparkle[(step / 2) % sparkle.length];
+      this.synthTone(now + 0.02, f, 0.11, 'sine', comboStreak >= 5 ? 0.048 : 0.032);
+      if (comboStreak >= 8) {
+        this.synthTone(now + 0.045, f * 1.5, 0.09, 'triangle', 0.03);
       }
-      if (comboStreak >= 8 && step % 2 === 0) {
-        this.synthTone(now + 0.04, sparkle[step] * 2, 0.09, 'sine', 0.045);
-      }
-    } else if (step % 2 === 0 && runIntensity > 0.3) {
-      const light = [392.0, 440.0, 523.25, 440.0];
-      this.synthTone(now, light[(step / 2) % light.length], 0.09, 'sine', 0.045);
     }
   }
 

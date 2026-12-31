@@ -24,13 +24,17 @@ import {
   createAuroraRibbonMesh,
   createCwsjSchoolFinishLandmark,
   createFrozenIceArchGeometry,
+  createGlacierBridgeAndFloesGeometry,
   createGlacierCrystalAndLanternGeometry,
+  createGlacierWaterfallAndCaveGroup,
   createHexBasaltColumnsGeometry,
   createRingedPlanetVistaGeometry,
   createSnowPineTreeGeometry,
   createStarPillarAndFloraGeometry,
   createVolcanicPropsGeometry,
+  createVolcanoArchAndScaffoldGeometry,
   createVolcanoCraterVistaGeometry,
+  createVolcanoLavaWaterfallGroup,
 } from './BiomeBuilders';
 
 export const LANE_X: readonly [number, number, number] = [-2.5, 0, 2.5];
@@ -406,6 +410,7 @@ function buildInstancedGltfAsset(
   const inst = new THREE.InstancedMesh(merged, mat, count);
   inst.castShadow = false;
   inst.receiveShadow = true;
+  inst.frustumCulled = false;
   return inst;
 }
 
@@ -1118,7 +1123,7 @@ export class RingFitScene {
 
     this.obstacleSpawnTimer = 1.8;
     this.monsterSpawnTimer = 4.2;
-    this.sideMonsterSpawnTimer = 2.6;
+    this.sideMonsterSpawnTimer = 1.6;
     this.springSpawnTimer = 6.5;
     this.coinSpawnTimer = 1.0;
     this.quizCooldownSec = 4.8; // More frequent math questions (~2x!)
@@ -1146,7 +1151,7 @@ export class RingFitScene {
    */
   public triggerSchoolFinishRun(): void {
     if (this.schoolFinishActive) return;
-    this.clearUpcomingObstacles();
+    this.clearUpcomingObstacles(false);
     this.schoolFinishActive = true;
     this.schoolFinishReached = false;
     this.schoolFinishZ = -58;
@@ -1169,22 +1174,30 @@ export class RingFitScene {
     this.bossGroup.visible = true;
     this.bossGroup.position.set(0, 0.2, -56);
     this.bossGroup.rotation.set(0, 0, 0);
-    this.clearUpcomingObstacles();
+    this.clearUpcomingObstacles(false);
   }
 
-  public clearUpcomingObstacles(): void {
+  /**
+   * When onlyFar=true (normal quiz prep), NEVER abruptly delete hurdles/monsters already close
+   * to the player (z >= -42) so they finish passing naturally instead of popping out of existence!
+   * Also NEVER delete active side-flank monsters so they always finish swooping at the player!
+   */
+  public clearUpcomingObstacles(onlyFar = true): void {
+    const zCutoff = onlyFar ? -42 : 2;
     this.hurdlePool.forEachActive((o) => {
-      if (o.z < 2) this.hurdlePool.release(o);
+      if (o.z < zCutoff) this.hurdlePool.release(o);
     });
     this.overheadPool.forEachActive((o) => {
-      if (o.z < 2) this.overheadPool.release(o);
+      if (o.z < zCutoff) this.overheadPool.release(o);
     });
     this.monsterPool.forEachActive((m) => {
-      if (!m.defeated && m.z < 2) this.monsterPool.release(m);
+      if (!m.defeated && m.z < zCutoff) this.monsterPool.release(m);
     });
-    this.sideMonsterPool.forEachActive((m) => {
-      if (!m.defeated && m.z < -6) this.sideMonsterPool.release(m);
-    });
+    if (!onlyFar) {
+      this.sideMonsterPool.forEachActive((m) => {
+        if (!m.defeated && m.z < -6) this.sideMonsterPool.release(m);
+      });
+    }
   }
 
   public spawnMonsterNow(lane: LaneIndex = 1, z = -34): void {
@@ -1386,12 +1399,12 @@ export class RingFitScene {
       }
     }
 
-    // 4. Spawn Side-Flank Little Monsters reliably (even between quizzes!) so they swoop in to hit the player!
-    if (!this.activeGate && !isBossActive && !this.schoolFinishActive) {
+    // 4. Spawn Side-Flank Little Monsters reliably so they visibly swoop in to collide with the player!
+    if ((!this.activeGate || this.activeGate.z < -34) && !isBossActive && !this.schoolFinishActive) {
       this.sideMonsterSpawnTimer -= dt;
       if (this.sideMonsterSpawnTimer <= 0) {
-        this.sideMonsterSpawnTimer = 4.6;
-        this.spawnSideMonsterNow(undefined, -28);
+        this.sideMonsterSpawnTimer = 5.2;
+        this.spawnSideMonsterNow(undefined, -22);
       }
     }
 
@@ -1555,6 +1568,7 @@ export class RingFitScene {
     );
     const puffGeo = this.track(createShadedCloudPuffGeometry());
     this.cloudInst = new THREE.InstancedMesh(puffGeo, cloudMat, CLOUD_PUFF_COUNT);
+    this.cloudInst.frustumCulled = false;
     this.cloudInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     for (let i = 0; i < 16; i++) {
       const cx = (Math.random() - 0.5) * 115;
@@ -1788,6 +1802,7 @@ export class RingFitScene {
       this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true })),
       this.floatingIslandSlots.length,
     );
+    this.floatingIslandInst.frustumCulled = false;
     this.syncFloatingIslands(0);
     this.biomeGroups.canyon.add(this.floatingIslandInst);
   }
@@ -1998,6 +2013,7 @@ export class RingFitScene {
       const geo = this.track(createMergedStylizedTreeGeometry(pal));
       const inst = new THREE.InstancedMesh(geo, sharedMat, perPalette);
       inst.receiveShadow = true;
+      inst.frustumCulled = false;
 
       const slots: ScenerySlot[] = [];
       for (let i = 0; i < perPalette; i++) {
@@ -2025,6 +2041,7 @@ export class RingFitScene {
     const mat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 }));
     const inst = new THREE.InstancedMesh(geo, mat, BUSH_COUNT);
     inst.receiveShadow = true;
+    inst.frustumCulled = false;
 
     for (let i = 0; i < BUSH_COUNT; i++) {
       const side = i % 2 === 0 ? -1 : 1;
@@ -2062,6 +2079,7 @@ export class RingFitScene {
     );
     const inst = new THREE.InstancedMesh(geo, mat, BOULDER_COUNT);
     inst.receiveShadow = true;
+    inst.frustumCulled = false;
 
     for (let i = 0; i < BOULDER_COUNT; i++) {
       const isBigCliff = i % 2 === 0;
@@ -2105,6 +2123,7 @@ export class RingFitScene {
   private buildRealGltfSceneryAndLandmarks(assets: LoadedAssets): void {
     const registerLayer = (mesh: THREE.InstancedMesh | null, slots: ScenerySlot[]) => {
       if (!mesh) return;
+      mesh.frustumCulled = false;
       this.biomeGroups.canyon.add(mesh);
       this.biomeScrollingLayers.canyon.push({ mesh, slots });
     };
@@ -2163,6 +2182,7 @@ export class RingFitScene {
       ]),
     );
     this.landmarkRingsInst = new THREE.InstancedMesh(ringEmblemGeo, this.landmarkRingMat, 6);
+    this.landmarkRingsInst.frustumCulled = false;
     this.landmarkRingsInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.biomeGroups.canyon.add(this.landmarkRingsInst);
 
@@ -2230,6 +2250,7 @@ export class RingFitScene {
     ) => {
       const inst = new THREE.InstancedMesh(this.track(geo), this.track(mat), slots.length);
       inst.receiveShadow = true;
+      inst.frustumCulled = false;
       this.biomeGroups[worldId].add(inst);
       this.biomeScrollingLayers[worldId].push({ mesh: inst, slots });
     };
@@ -2238,6 +2259,10 @@ export class RingFitScene {
     // Shimmering Stylized Aurora Borealis Ribbon high in the arctic sky (1 draw call)
     const aurora = createAuroraRibbonMesh(this.riverUniforms.uTime);
     this.biomeGroups.glacier.add(aurora);
+
+    // Towering Frozen Waterfall + Glowing Blue Ice Cave Tunnel on the horizon (2 draw calls)
+    const glacierVista = createGlacierWaterfallAndCaveGroup(this.riverUniforms.uTime);
+    this.biomeGroups.glacier.add(glacierVista);
 
     // 36 Multi-Tiered Snow-Laden Pine Trees (1 draw call)
     const pineSlots: ScenerySlot[] = [];
@@ -2267,37 +2292,37 @@ export class RingFitScene {
       pineSlots,
     );
 
-    // 4 Monumental Translucent Frozen Ice Arches spanning over the track (1 draw call)
+    // 4 Monumental Translucent Frozen Ice Arches w/ icicles, cyan >>> boost chevrons & hanging icy rings (1 draw call)
     const iceArchSlots: ScenerySlot[] = [
-      { x: 0, y: -0.1, z: -28, scale: 1.0, rotY: 0 },
-      { x: 0, y: -0.1, z: -72, scale: 1.06, rotY: 0 },
-      { x: 0, y: -0.1, z: -116, scale: 1.02, rotY: 0 },
-      { x: 0, y: -0.1, z: -160, scale: 1.08, rotY: 0 },
+      { x: 0, y: -0.1, z: -26, scale: 1.0, rotY: 0 },
+      { x: 0, y: -0.1, z: -70, scale: 1.06, rotY: 0 },
+      { x: 0, y: -0.1, z: -114, scale: 1.02, rotY: 0 },
+      { x: 0, y: -0.1, z: -158, scale: 1.08, rotY: 0 },
     ];
     addBiomeLayer(
       'glacier',
       createFrozenIceArchGeometry(),
       new THREE.MeshStandardMaterial({
         vertexColors: true,
-        roughness: 0.18,
+        roughness: 0.16,
         metalness: 0.12,
         emissive: 0x0ea5e9,
-        emissiveIntensity: 0.22,
+        emissiveIntensity: 0.24,
         flatShading: true,
       }),
       iceArchSlots,
     );
 
-    // 18 Faceted Turquoise Ice Crystals + Cozy Warm-Amber Wooden Lantern Posts (1 draw call)
+    // 14 Cozy Glacier Landmarks: Penguins, Snow Rabbits, Snowflake Signposts, Snow Fences & Amber Lanterns (1 draw call)
     const glacierPropSlots: ScenerySlot[] = [];
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 14; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       glacierPropSlots.push({
-        x: side * (5.9 + (i % 3) * 0.8),
+        x: side * (6.2 + (i % 2) * 1.1),
         y: -0.1,
-        z: 10 - (i / 18) * TRACK_LENGTH,
-        scale: 0.92 + (i % 3) * 0.14,
-        rotY: side < 0 ? 0.25 : -0.25,
+        z: 10 - (i / 14) * TRACK_LENGTH,
+        scale: 0.92 + (i % 3) * 0.1,
+        rotY: side < 0 ? 0.22 : -0.22,
       });
     }
     addBiomeLayer(
@@ -2305,17 +2330,31 @@ export class RingFitScene {
       createGlacierCrystalAndLanternGeometry(),
       new THREE.MeshStandardMaterial({
         vertexColors: true,
-        roughness: 0.26,
+        roughness: 0.28,
         emissive: 0x38bdf8,
-        emissiveIntensity: 0.16,
+        emissiveIntensity: 0.14,
         flatShading: true,
       }),
       glacierPropSlots,
     );
+
+    // 4 Wooden Rope-and-Plank Suspension Bridges spanning the Glacial River + Floating Ice Floes (1 draw call)
+    const glacierBridgeSlots: ScenerySlot[] = [
+      { x: 17.5, y: -0.05, z: -22, scale: 1.0, rotY: 0 },
+      { x: 17.5, y: -0.05, z: -66, scale: 1.0, rotY: 0 },
+      { x: 17.5, y: -0.05, z: -110, scale: 1.0, rotY: 0 },
+      { x: 17.5, y: -0.05, z: -154, scale: 1.0, rotY: 0 },
+    ];
+    addBiomeLayer(
+      'glacier',
+      createGlacierBridgeAndFloesGeometry(),
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, flatShading: true }),
+      glacierBridgeSlots,
+    );
     this.syncBiomeLayers('glacier');
 
     // ==================== 2. VOLCANO ADVENTURE BIOME (火山遺跡) ====================
-    // Massive Glowing Smoking Volcano Crater Vista on the horizon (1 draw call)
+    // Massive Erupting Volcano Cone w/ molten fissures & sunlit billowing smoke plume (1 draw call)
     const craterMesh = new THREE.Mesh(
       this.track(createVolcanoCraterVistaGeometry()),
       this.track(
@@ -2323,24 +2362,48 @@ export class RingFitScene {
           vertexColors: true,
           roughness: 0.82,
           emissive: 0x9a3412,
-          emissiveIntensity: 0.28,
+          emissiveIntensity: 0.3,
           flatShading: true,
         }),
       ),
     );
-    craterMesh.position.set(-18, -2, -128);
+    craterMesh.position.set(-14, -2, -128);
     this.biomeGroups.volcano.add(craterMesh);
 
-    // 16 Towering Hexagonal Basalt Columns & Floating Ember Shrines (1 draw call)
+    // Flowing Lava Waterfall cascading into the glowing magma river (2 draw calls)
+    const lavaWf = createVolcanoLavaWaterfallGroup(this.riverUniforms.uTime);
+    this.biomeGroups.volcano.add(lavaWf);
+
+    // 4 Weathered Stone Arch Bridges + Rustic Wooden Scaffolding Towers + Overhead Stars & Rings (1 draw call)
+    const volcanoArchSlots: ScenerySlot[] = [
+      { x: 0, y: -0.1, z: -30, scale: 1.0, rotY: 0 },
+      { x: 0, y: -0.1, z: -74, scale: 1.05, rotY: 0 },
+      { x: 0, y: -0.1, z: -118, scale: 1.0, rotY: 0 },
+      { x: 0, y: -0.1, z: -162, scale: 1.06, rotY: 0 },
+    ];
+    addBiomeLayer(
+      'volcano',
+      createVolcanoArchAndScaffoldGeometry(),
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.78,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.16,
+        flatShading: true,
+      }),
+      volcanoArchSlots,
+    );
+
+    // 16 Tiered Hexagonal Basalt Columns, Floating Volcanic Rock Islands & Glowing >>> Boost Chevrons (1 draw call)
     const basaltSlots: ScenerySlot[] = [];
     for (let i = 0; i < 16; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       basaltSlots.push({
-        x: side < 0 ? -12.5 - (i % 3) * 3.5 : 26.5 + (i % 3) * 3.2,
+        x: side < 0 ? -11.5 - (i % 3) * 3.0 : 25.5 + (i % 3) * 3.0,
         y: -0.2,
         z: 10 - (i / 16) * TRACK_LENGTH,
         scale: 0.95 + (i % 3) * 0.22,
-        rotY: i * 0.7,
+        rotY: side < 0 ? 0.15 : Math.PI - 0.15,
       });
     }
     addBiomeLayer(
@@ -2348,23 +2411,23 @@ export class RingFitScene {
       createHexBasaltColumnsGeometry(),
       new THREE.MeshStandardMaterial({
         vertexColors: true,
-        roughness: 0.76,
+        roughness: 0.74,
         emissive: 0xea580c,
-        emissiveIntensity: 0.18,
+        emissiveIntensity: 0.2,
         flatShading: true,
       }),
       basaltSlots,
     );
 
-    // 26 Roadside Obsidian Boulders, Magma Crystals & Fiery Spiky Volcanic Ferns (1 draw call)
+    // 22 Roadside Steam/Geyser Vents, Obsidian Boulders, Magma Crystals & Volcanic Ferns (1 draw call)
     const volcanoPropSlots: ScenerySlot[] = [];
-    for (let i = 0; i < 26; i++) {
+    for (let i = 0; i < 22; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       volcanoPropSlots.push({
-        x: side < 0 ? -6.3 - (i % 4) * 1.4 : 6.1 + (i % 3) * 1.3,
+        x: side < 0 ? -6.3 - (i % 3) * 1.4 : 6.1 + (i % 3) * 1.3,
         y: -0.1,
-        z: 12 - (i / 26) * TRACK_LENGTH,
-        scale: 0.85 + (i % 4) * 0.18,
+        z: 12 - (i / 22) * TRACK_LENGTH,
+        scale: 0.88 + (i % 3) * 0.15,
         rotY: i * 1.15,
       });
     }
@@ -2454,6 +2517,7 @@ export class RingFitScene {
     );
     const inst = new THREE.InstancedMesh(coinGeo, coinMat, COIN_POOL_SIZE);
     inst.castShadow = false;
+    inst.frustumCulled = false;
     inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
     for (let i = 0; i < COIN_POOL_SIZE; i++) {
@@ -3231,29 +3295,30 @@ export class RingFitScene {
         return;
       }
 
-      const approachMul = m.z > -11.0 && m.z < 1.5 ? 0.52 : 0.96;
+      const approachMul = m.z > -12.0 && m.z < 1.5 ? 0.56 : 0.98;
       m.z += worldSpeed * approachMul * dt;
 
-      // Swoop inward from ±2.2m flank straight toward the player's shoulder (±0.32m) to hit them!
+      // Visibly swoop inward from ±2.6m flank straight into the runner's chest (±0.1m) to collide!
       const sign = m.side === 'left' ? -1 : 1;
-      const swoopT = Math.max(0, Math.min(1, (m.z + 10.5) / 10.5));
-      const sideOffset = sign * (2.25 - swoopT * 1.93);
+      const swoopT = Math.max(0, Math.min(1, (m.z + 12.0) / 12.0));
+      const sideOffset = sign * (2.6 - swoopT * 2.5);
       const targetX = playerPos.x + sideOffset;
-      const curX = m.group.position.x + (targetX - m.group.position.x) * Math.min(1, dt * 8.5);
-      const hoverY = 1.48 - swoopT * 0.25 + Math.sin(now + m.phase) * 0.18;
+      const curX = m.group.position.x + (targetX - m.group.position.x) * Math.min(1, dt * 10);
+      const hoverY = 1.65 - swoopT * 0.55 + Math.sin(now + m.phase) * 0.14;
       m.group.position.set(curX, hoverY, m.z);
 
-      // Lean menacingly inward as it dives toward the runner
-      m.group.rotation.z = -sign * swoopT * 0.36 + Math.sin(now * 2.1 + m.phase) * 0.12;
+      // Lean menacingly inward as it dives straight into the player
+      m.group.rotation.z = -sign * swoopT * 0.42 + Math.sin(now * 2.1 + m.phase) * 0.1;
 
-      if (!m.missed && m.z >= -0.35 && m.z <= 1.05) {
+      if (!m.missed && m.z >= -0.5 && m.z <= 1.15) {
         m.missed = true;
-        this.juice.addShake(0.42);
+        this.player.triggerStumble();
+        this.juice.addShake(0.55);
         this.juice.triggerWrongGate(m.group.position);
         this.callbacks.onSideMonsterHit(m.side, m.group.position.clone());
-        // Bounce off after hitting the player
+        // Bounce off visibly after colliding with the player
         m.defeated = true;
-        m.flyVel.set(sign * 8, 6, 8);
+        m.flyVel.set(sign * 9, 7, 9);
       } else if (!m.missed && m.z > 3.6) {
         m.missed = true;
         this.callbacks.onSideMonsterMissed(m.side);
