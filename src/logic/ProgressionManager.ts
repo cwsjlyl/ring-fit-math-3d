@@ -67,10 +67,10 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
 ];
 
 export const WORLDS: readonly WorldInfo[] = [
-  { id: 'canyon', name: '陽光峽谷', icon: '☀️', unlockCorrect: 0, desc: '秋楓、古石塔與瀑布峽谷' },
-  { id: 'glacier', name: '冰川滑道', icon: '❄️', unlockCorrect: 10, desc: '答對 10 題解鎖・雪松與冰河' },
-  { id: 'volcano', name: '火山遺跡', icon: '🌋', unlockCorrect: 25, desc: '答對 25 題解鎖・熔岩與餘燼' },
-  { id: 'galaxy', name: '星空跑道', icon: '🌠', unlockCorrect: 45, desc: '答對 45 題解鎖・星雲與流星' },
+  { id: 'canyon', name: '陽光峽谷', icon: '☀️', unlockCorrect: 0, desc: '翠綠草原、野花與瀑布峽谷' },
+  { id: 'glacier', name: '冰川滑道', icon: '❄️', unlockCorrect: 0, desc: '極光雪松、冰拱門與粉雪跑道' },
+  { id: 'volcano', name: '火山遺跡', icon: '🌋', unlockCorrect: 0, desc: '熔岩河、玄武岩柱與火山口' },
+  { id: 'galaxy', name: '星空跑道', icon: '🌠', unlockCorrect: 30, desc: '答對 30 題解鎖・星雲與星際賽道' },
 ];
 
 function todayKey(): string {

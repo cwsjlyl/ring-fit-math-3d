@@ -68,6 +68,21 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await expect(page.locator('#gmode-selector button[data-gmode="raid"]')).toBeVisible();
     await page.screenshot({ path: `${SCREENSHOT_DIR}/01-desktop-menu.png` });
 
+    // Verify 3 Biomes (Canyon, Glacier, Volcano) are immediately unlocked; only Galaxy requires 30 correct answers!
+    await expect(page.locator('#world-selector button[data-world="canyon"]')).not.toHaveClass(/locked/);
+    await expect(page.locator('#world-selector button[data-world="glacier"]')).not.toHaveClass(/locked/);
+    await expect(page.locator('#world-selector button[data-world="volcano"]')).not.toHaveClass(/locked/);
+    await expect(page.locator('#world-selector button[data-world="galaxy"]')).toHaveClass(/locked/);
+    await expect(page.locator('#world-selector button[data-world="galaxy"]')).toContainText('30');
+
+    // Switch seamlessly between Glacier & Volcano before Teacher Unlock
+    await page.locator('#world-selector button[data-world="glacier"]').click();
+    await expect(page.locator('#world-selector button[data-world="glacier"]')).toHaveClass(/active/);
+    await page.locator('#world-selector button[data-world="volcano"]').click();
+    await expect(page.locator('#world-selector button[data-world="volcano"]')).toHaveClass(/active/);
+    await page.locator('#world-selector button[data-world="canyon"]').click();
+    await expect(page.locator('#world-selector button[data-world="canyon"]')).toHaveClass(/active/);
+
     // #1 Coin Cosmetics Shop: open, buy Lightning Hair (80 coins from 90), enable Teacher Unlock-All, equip Crown
     await page.locator('#btn-open-shop').click();
     await expect(page.locator('#shop-overlay')).toHaveClass(/active/);
@@ -89,9 +104,9 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await page.locator('#btn-close-album').click();
     await expect(page.locator('#album-overlay')).not.toHaveClass(/active/);
 
-    // #5 Switch 3D World to Glacier then back to Sunny Canyon (Teacher Unlock-All unlocked all 4)
-    await page.locator('#world-selector button[data-world="glacier"]').click();
-    await expect(page.locator('#world-selector button[data-world="glacier"]')).toHaveClass(/active/);
+    // After Teacher Unlock-All, Galaxy is also unlocked
+    await page.locator('#world-selector button[data-world="galaxy"]').click();
+    await expect(page.locator('#world-selector button[data-world="galaxy"]')).toHaveClass(/active/);
     await page.locator('#world-selector button[data-world="canyon"]').click();
     await expect(page.locator('#world-selector button[data-world="canyon"]')).toHaveClass(/active/);
 
@@ -279,6 +294,31 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     // Click Continue -> smoothly resumes playing!
     await page.locator('#btn-teaching-continue').click();
     await expect(page.locator('#teaching-overlay')).not.toHaveClass(/active/);
+
+    // Switch live in-game to Glacier Adventure & Volcano Adventure biomes -> assert < 60 Draw Calls & capture shots!
+    await page.evaluate(async () => {
+      window.__RING_FIT_DEBUG__?.selectWorld('glacier');
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    const glacierStats = await page.evaluate(() => window.__RING_FIT_DEBUG__?.getRenderStats());
+    expect(glacierStats!.calls).toBeLessThan(60);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/01f-desktop-glacier-biome.png` });
+
+    await page.evaluate(async () => {
+      window.__RING_FIT_DEBUG__?.selectWorld('volcano');
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    const volcanoStats = await page.evaluate(() => window.__RING_FIT_DEBUG__?.getRenderStats());
+    expect(volcanoStats!.calls).toBeLessThan(60);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/01g-desktop-volcano-biome.png` });
+
+    // Switch back to Canyon & trigger Boss Defeat -> Gold Coin Shower -> 彩雲聖若瑟小學 3D School Finish Line!
+    await page.evaluate(() => {
+      window.__RING_FIT_DEBUG__?.selectWorld('canyon');
+      window.__RING_FIT_DEBUG__?.triggerSchoolFinishNow();
+    });
+    await page.waitForTimeout(1600);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/03c-desktop-school-finish.png` });
 
     // Verify mistake fact was recorded and end report card displays dual badges + progression highlights cleanly
     await page.evaluate(() => window.__RING_FIT_DEBUG__?.finishGameNow());

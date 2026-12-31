@@ -20,10 +20,11 @@ export interface MotionInputSnapshot {
   squatTriggered: boolean;
   leftHandSwingTriggered: boolean;
   rightHandSwingTriggered: boolean;
+  ringBlastTriggered?: boolean;
   stepDelta: number;
-  runIntensity: number; // 0..1 linearly proportional to arm+leg swing frequency (Hz)
+  runIntensity: number; // 0..1 linearly proportional to arm+leg swing speed
   cadenceHz?: number;
-  armSwingSpeed?: number; // 0..1 live arm-pump frequency ratio
+  armSwingSpeed?: number; // 0..1 live continuous arm-swing speed
   legSwingSpeed?: number; // 0..1 live leg-drive frequency ratio
   armPose: ArmPoseSnapshot;
   safetyWarning: boolean;
@@ -133,11 +134,15 @@ export class PoseController {
   private safetyWarning = false;
   private safetyReason = '';
 
-  // True frequency-proportional (Hz) arm + leg cadence tracking
+  // Continuous proportional arm-speed + leg cadence tracking
   private runIntensity = 0;
   private cadenceHz = 0;
   private armSwingSpeed = 0;
   private legSwingSpeed = 0;
+  private armVelocityEma = 0;
+  private prevArmYLeft: number | null = null;
+  private prevArmYRight: number | null = null;
+  private lastArmMotionMs = 0;
   private lastStepTimestamp = 0;
   private prevKneeDiffSign = 0;
   private prevWristDiffSign = 0;
@@ -149,11 +154,13 @@ export class PoseController {
   private jumpTriggered = false;
   private squatTriggered = false;
 
-  // Left/Right hand swing/punch detection & 1:1 mirrored arm pose (lerped at 60 FPS)
+  // Left/Right hand swing/punch detection, Ring Blast double-hand gesture & 1:1 mirrored arm pose
   private leftHandSwingTriggered = false;
   private rightHandSwingTriggered = false;
+  private ringBlastTriggered = false;
   private lastLeftPunchMs = 0;
   private lastRightPunchMs = 0;
+  private lastRingBlastMs = 0;
   private prevLeftWrist: [number, number] | null = null;
   private prevRightWrist: [number, number] | null = null;
   private targetArmPose: ArmPoseSnapshot = { ...DEFAULT_ARM_POSE };
@@ -460,8 +467,9 @@ export class PoseController {
     if (this.safetyWarning || !lm) {
       this.runIntensity = Math.max(0, this.runIntensity - dt / RUN_INERTIA_SECONDS);
     } else {
-      const sinceLastStep = (nowMs - this.lastStepTimestamp) / 1000;
-      if (sinceLastStep > 0.45) {
+      const lastMotionMs = Math.max(this.lastStepTimestamp, this.lastArmMotionMs);
+      const sinceLastMotion = (nowMs - lastMotionMs) / 1000;
+      if (sinceLastMotion > 0.42) {
         this.runIntensity = Math.max(0, this.runIntensity - dt / (RUN_INERTIA_SECONDS * 1.15));
       }
     }
@@ -481,13 +489,14 @@ export class PoseController {
       this.renderARPreview(this.lane, this.posture, this.runIntensity, this.safetyWarning);
     }
 
-    return {
+    const snap: MotionInputSnapshot = {
       lane: this.lane,
       posture: this.posture,
       jumpTriggered: this.jumpTriggered,
       squatTriggered: this.squatTriggered,
       leftHandSwingTriggered: this.leftHandSwingTriggered,
       rightHandSwingTriggered: this.rightHandSwingTriggered,
+      ringBlastTriggered: this.ringBlastTriggered,
       stepDelta: this.pendingSteps,
       runIntensity: this.runIntensity,
       cadenceHz: this.cadenceHz,
@@ -498,6 +507,8 @@ export class PoseController {
       safetyReason: this.safetyReason,
       cameraActive: true,
     };
+    this.ringBlastTriggered = false;
+    return snap;
   }
 
   /**
@@ -671,10 +682,10 @@ export class PoseController {
   }
 
   /**
-   * True Frequency-Proportional Running Speed Engine:
-   * Counts alternating leg lifts (knees) AND alternating arm swings (wrists)
-   * over a rolling 1.35s window to calculate actual swing frequency (Hz),
-   * then maps frequency proportionally (0..3.8 Hz -> 0..1.0) with gentle acceleration.
+   * Continuous Arm-Swing-First Proportional Speed Engine:
+   * Continuously measures BOTH wrists/elbows vertical & total swing speed (torso-normalized/sec)
+   * PLUS alternating swing frequency (Hz) so even when classroom desks hide the player's legs,
+   * swinging both arms faster ALWAYS proportionally accelerates the 3D runner smoothly!
    */
   private evaluateRunningCadence(
     lm: NormalizedLandmark[],
@@ -686,12 +697,15 @@ export class PoseController {
     const rk = lm[26];
     const lw = lm[15];
     const rw = lm[16];
+    const le = lm[13];
+    const re = lm[14];
     const torso = this.baseline.torsoLength;
+    const safeDt = Math.max(0.03, dt);
     let legStep = false;
     let armStep = false;
 
-    // 1. Leg swing frequency: alternating left/right knee lifts
-    const legVisible = Boolean(lk && rk && (lk.visibility ?? 1) > 0.3 && (rk.visibility ?? 1) > 0.3);
+    // 1. Leg swing frequency (when knees are clearly visible in frame)
+    const legVisible = Boolean(lk && rk && (lk.visibility ?? 1) > 0.35 && (rk.visibility ?? 1) > 0.35);
     if (legVisible && lk && rk && this.posture === 'stand') {
       const kneeDiff = (lk.y - rk.y) / torso;
       if (Math.abs(kneeDiff) > 0.11) {
@@ -704,11 +718,55 @@ export class PoseController {
       }
     }
 
-    // 2. Arm swing frequency: alternating left/right wrist pumping
-    const armVisible = Boolean(lw && rw && (lw.visibility ?? 1) > 0.3 && (rw.visibility ?? 1) > 0.3);
-    if (armVisible && lw && rw && this.posture === 'stand') {
-      const wristDiff = (lw.y - rw.y) / torso;
-      if (Math.abs(wristDiff) > 0.13) {
+    // 2. Continuous Arm Swing Speed (works reliably even when legs are completely hidden!)
+    const leftArmY =
+      lw && (lw.visibility ?? 1) > 0.25
+        ? lw.y
+        : le && (le.visibility ?? 1) > 0.25
+          ? le.y
+          : null;
+    const rightArmY =
+      rw && (rw.visibility ?? 1) > 0.25
+        ? rw.y
+        : re && (re.visibility ?? 1) > 0.25
+          ? re.y
+          : null;
+    const armVisible = leftArmY !== null || rightArmY !== null;
+
+    let instantArmSpeed = 0;
+    let activeArmChannels = 0;
+    if (leftArmY !== null) {
+      if (this.prevArmYLeft !== null) {
+        instantArmSpeed += Math.abs(leftArmY - this.prevArmYLeft) / (torso * safeDt);
+        activeArmChannels += 1;
+      }
+      this.prevArmYLeft = leftArmY;
+    } else {
+      this.prevArmYLeft = null;
+    }
+    if (rightArmY !== null) {
+      if (this.prevArmYRight !== null) {
+        instantArmSpeed += Math.abs(rightArmY - this.prevArmYRight) / (torso * safeDt);
+        activeArmChannels += 1;
+      }
+      this.prevArmYRight = rightArmY;
+    } else {
+      this.prevArmYRight = null;
+    }
+
+    const avgArmVel = activeArmChannels > 0 ? instantArmSpeed / activeArmChannels : 0;
+    // Ignore tiny resting jitter (< 0.18 torso/s); scale smoothly up to brisk sprint (~3.2 torso/s)
+    const cleanArmVel = Math.max(0, avgArmVel - 0.16);
+    if (cleanArmVel > 0.08) {
+      this.lastArmMotionMs = nowMs;
+    }
+    const emaAlpha = 1 - Math.exp(-safeDt * 4.8);
+    this.armVelocityEma += (cleanArmVel - this.armVelocityEma) * emaAlpha;
+
+    // Also track alternating wrist pump frequency (Hz)
+    if (leftArmY !== null && rightArmY !== null && this.posture === 'stand') {
+      const wristDiff = (leftArmY - rightArmY) / torso;
+      if (Math.abs(wristDiff) > 0.09) {
         const sign = wristDiff > 0 ? 1 : -1;
         if (this.prevWristDiffSign !== 0 && sign !== this.prevWristDiffSign) {
           armStep = true;
@@ -718,7 +776,17 @@ export class PoseController {
       }
     }
 
-    // 3. Shoulder rhythm backup when knees are hidden behind a classroom desk
+    // Double-hand overhead V-pose triggers Golden Ring Blast hands-free (when not in Quiet Mode)
+    if (!this.quietMode && lw && rw && (lw.visibility ?? 1) > 0.35 && (rw.visibility ?? 1) > 0.35) {
+      const avgWristY = (lw.y + rw.y) * 0.5;
+      const bothHandsHigh = (m.shoulderY - avgWristY) / torso > 0.42;
+      if (bothHandsHigh && nowMs - this.lastRingBlastMs > 1200) {
+        this.ringBlastTriggered = true;
+        this.lastRingBlastMs = nowMs;
+      }
+    }
+
+    // 3. Shoulder rhythm backup when arms & knees are partially obscured
     const shoulderDelta = Math.abs(m.shoulderY - this.prevShoulderY) / torso;
     this.prevShoulderY = m.shoulderY;
     if (!legVisible && this.posture === 'stand' && shoulderDelta > 0.03 && shoulderDelta < 0.18) {
@@ -730,12 +798,12 @@ export class PoseController {
       }
     }
 
-    if ((legStep || armStep) && nowMs - this.lastStepTimestamp > 140) {
+    if ((legStep || armStep || cleanArmVel > 0.75) && nowMs - this.lastStepTimestamp > 180) {
       this.lastStepTimestamp = nowMs;
       this.pendingSteps += 1;
     }
 
-    // Prune timestamps outside the rolling frequency window
+    // Prune timestamps outside rolling frequency window
     const cutoff = nowMs - FREQUENCY_WINDOW_MS;
     while (this.legSwingTimestamps.length > 0 && this.legSwingTimestamps[0] < cutoff) {
       this.legSwingTimestamps.shift();
@@ -748,23 +816,29 @@ export class PoseController {
     const legHz = this.legSwingTimestamps.length / windowSec;
     const armHz = this.armSwingTimestamps.length / windowSec;
 
-    // Proportional normalization (3.8 Hz = full sprint; 1.9 Hz = 50% brisk jog)
-    const maxHz = 3.8;
-    this.legSwingSpeed = Math.min(1, legHz / maxHz);
-    this.armSwingSpeed = Math.min(1, armHz / maxHz);
+    // Proportional continuous normalization:
+    // Combine continuous arm velocity (65%) + arm oscillation frequency (35%) so speed scales smoothly!
+    const maxHz = 3.6;
+    const armVelNorm = Math.min(1, this.armVelocityEma / 2.85);
+    const armHzNorm = Math.min(1, armHz / maxHz);
+    const armCombined = armVisible ? Math.min(1, armVelNorm * 0.65 + armHzNorm * 0.35) : 0;
+    const legNorm = Math.min(1, legHz / maxHz);
 
-    const combinedHz =
-      legVisible && armVisible
-        ? legHz * 0.55 + armHz * 0.45
-        : Math.max(legHz, armHz);
-    this.cadenceHz = Number(combinedHz.toFixed(2));
+    this.legSwingSpeed = legNorm;
+    this.armSwingSpeed = armCombined;
 
-    const targetIntensity = Math.min(1, Math.max(0, combinedHz / maxHz));
-    // Gentle proportional slew rate (never snaps suddenly to max speed!)
+    // Arm swing ALWAYS drives proportional speed even if legs are unseen; fast legs boost further!
+    const targetIntensity = legVisible
+      ? Math.min(1, Math.max(armCombined, legNorm * 0.68 + armCombined * 0.45))
+      : armCombined;
+
+    this.cadenceHz = Number(Math.max(armHz, legHz, this.armVelocityEma * 1.15).toFixed(2));
+
+    // Smooth proportional slew rate (responsive yet never snaps instantaneously)
     if (targetIntensity > this.runIntensity) {
-      this.runIntensity = Math.min(targetIntensity, this.runIntensity + dt * 1.45);
+      this.runIntensity = Math.min(targetIntensity, this.runIntensity + safeDt * 1.75);
     } else {
-      this.runIntensity = Math.max(targetIntensity, this.runIntensity - dt / RUN_INERTIA_SECONDS);
+      this.runIntensity = Math.max(targetIntensity, this.runIntensity - safeDt / RUN_INERTIA_SECONDS);
     }
   }
 

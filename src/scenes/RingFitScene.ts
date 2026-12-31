@@ -20,6 +20,18 @@ import {
   createShadedCloudPuffGeometry,
   createWildflowerClumpGeometry,
 } from './EnvironmentProps';
+import {
+  createAuroraRibbonMesh,
+  createCwsjSchoolFinishLandmark,
+  createFrozenIceArchGeometry,
+  createGlacierCrystalAndLanternGeometry,
+  createHexBasaltColumnsGeometry,
+  createRingedPlanetVistaGeometry,
+  createSnowPineTreeGeometry,
+  createStarPillarAndFloraGeometry,
+  createVolcanicPropsGeometry,
+  createVolcanoCraterVistaGeometry,
+} from './BiomeBuilders';
 
 export const LANE_X: readonly [number, number, number] = [-2.5, 0, 2.5];
 
@@ -132,6 +144,7 @@ export interface SceneCallbacks {
   onMonsterDefeated: (method: 'jump' | 'sprint' | 'blast', pos: THREE.Vector3) => void;
   onMonsterBumped: (pos: THREE.Vector3) => void;
   onSideMonsterDefeated: (side: 'left' | 'right', pos: THREE.Vector3) => void;
+  onSideMonsterHit: (side: 'left' | 'right', pos: THREE.Vector3) => void;
   onSideMonsterMissed: (side: 'left' | 'right') => void;
   onSpringLaunched: (pos: THREE.Vector3) => void;
   onSkyRingCollected: (pos: THREE.Vector3) => void;
@@ -141,6 +154,7 @@ export interface SceneCallbacks {
   onPreQuizClearNotice: () => void;
   onRequestNextQuestion: (isBossUltimate: boolean) => MathQuestion;
   onBossDefeated: (pos: THREE.Vector3) => void;
+  onSchoolReached: () => void;
 }
 
 const TRACK_LENGTH = 176;
@@ -159,13 +173,15 @@ const WORLD_PALETTES: Record<
     skyHorizon: number;
     fog: number;
     fogDensity: number;
-    meadow: number;
-    grassBase: number;
-    grassTip: number;
+    hemiSky: number;
+    hemiGround: number;
     sun: number;
+    curbTint: number;
     riverDeep: number;
     riverMid: number;
     riverFoam: number;
+    monsterTint: number;
+    bossTint: number;
   }
 > = {
   canyon: {
@@ -174,55 +190,63 @@ const WORLD_PALETTES: Record<
     skyHorizon: 0xfff3d1,
     fog: 0xc4e5ff,
     fogDensity: 0.0068,
-    meadow: 0xffffff,
-    grassBase: 0x14833b,
-    grassTip: 0xc8f666,
+    hemiSky: 0x9ce2ff,
+    hemiGround: 0x3f8f47,
     sun: 0xfff1cc,
+    curbTint: 0xffffff,
     riverDeep: 0x0284c7,
     riverMid: 0x22d3ee,
     riverFoam: 0xf0f9ff,
+    monsterTint: 0xffffff,
+    bossTint: 0xffffff,
   },
   glacier: {
-    skyTop: 0x1d4ed8,
-    skyMid: 0x93c5fd,
-    skyHorizon: 0xe0f2fe,
-    fog: 0xd5ecff,
-    fogDensity: 0.0086,
-    meadow: 0xdbeafe,
-    grassBase: 0x38bdf8,
-    grassTip: 0xe0f2fe,
-    sun: 0xf0f9ff,
-    riverDeep: 0x0369a1,
-    riverMid: 0x7dd3fc,
+    skyTop: 0x1a56db,
+    skyMid: 0x7dd3fc,
+    skyHorizon: 0xf0faff,
+    fog: 0xd8f0ff,
+    fogDensity: 0.0066,
+    hemiSky: 0xa5e4ff,
+    hemiGround: 0xbae6fd,
+    sun: 0xfffaf0,
+    curbTint: 0xbbe8ff,
+    riverDeep: 0x0ea5e9,
+    riverMid: 0x67e8f9,
     riverFoam: 0xffffff,
+    monsterTint: 0x7dd3fc,
+    bossTint: 0xbae6fd,
   },
   volcano: {
-    skyTop: 0x450a0a,
-    skyMid: 0xc2410c,
-    skyHorizon: 0xfdba74,
-    fog: 0xf5a268,
-    fogDensity: 0.0088,
-    meadow: 0x573b2c,
-    grassBase: 0x7c2d12,
-    grassTip: 0xf59e0b,
-    sun: 0xffd199,
+    skyTop: 0x3b1d5e,
+    skyMid: 0xf97316,
+    skyHorizon: 0xfde047,
+    fog: 0xfba97c,
+    fogDensity: 0.007,
+    hemiSky: 0xc04678,
+    hemiGround: 0xff7b29,
+    sun: 0xffd59e,
+    curbTint: 0x9b5a4e,
     riverDeep: 0xdc2626,
-    riverMid: 0xf97316,
-    riverFoam: 0xfef08a,
+    riverMid: 0xff7b00,
+    riverFoam: 0xfff59d,
+    monsterTint: 0xffa94d,
+    bossTint: 0xff8a65,
   },
   galaxy: {
-    skyTop: 0x090d24,
-    skyMid: 0x312e81,
-    skyHorizon: 0x7c3aed,
-    fog: 0x5046c8,
-    fogDensity: 0.0084,
-    meadow: 0x1e1b4b,
-    grassBase: 0x312e81,
-    grassTip: 0x38bdf8,
+    skyTop: 0x0b0f2c,
+    skyMid: 0x3b1d82,
+    skyHorizon: 0x22d3ee,
+    fog: 0x4c36a8,
+    fogDensity: 0.0068,
+    hemiSky: 0x818cf8,
+    hemiGround: 0x22d3ee,
     sun: 0xe0e7ff,
+    curbTint: 0x818cf8,
     riverDeep: 0x4f46e5,
     riverMid: 0x38bdf8,
     riverFoam: 0xf0abfc,
+    monsterTint: 0xa5f3fc,
+    bossTint: 0xd8b4fe,
   },
 };
 
@@ -438,9 +462,41 @@ export class RingFitScene {
     uFogDensity: { value: 0.0068 },
   };
 
+  private currentWorld: WorldThemeId = 'canyon';
   private meadowMat!: THREE.MeshStandardMaterial;
+  private roadMat!: THREE.MeshStandardMaterial;
+  private curbMat!: THREE.MeshStandardMaterial;
+  private hemiLight!: THREE.HemisphereLight;
   private sunLight!: THREE.DirectionalLight;
   private sunTarget = new THREE.Object3D();
+
+  // 4 Distinct Biome Scene Groups (instant 0-reload swapping, only active biome draws!)
+  private readonly biomeGroups: Record<WorldThemeId, THREE.Group> = {
+    canyon: new THREE.Group(),
+    glacier: new THREE.Group(),
+    volcano: new THREE.Group(),
+    galaxy: new THREE.Group(),
+  };
+  private readonly biomeScrollingLayers: Record<
+    WorldThemeId,
+    Array<{ mesh: THREE.InstancedMesh; slots: ScenerySlot[] }>
+  > = {
+    canyon: [],
+    glacier: [],
+    volcano: [],
+    galaxy: [],
+  };
+
+  // Biome-themed Monster & Boss shared materials (auto-tinted per biome!)
+  private monsterSharedMat!: THREE.MeshStandardMaterial;
+  private sideMonsterSharedMat!: THREE.MeshStandardMaterial;
+  private bossSharedMat: THREE.MeshStandardMaterial | null = null;
+
+  // 彩雲聖若瑟小學 (CWSJ) 3D School Campus Finish Line!
+  private readonly schoolFinishGroup: THREE.Group;
+  private schoolFinishActive = false;
+  private schoolFinishReached = false;
+  private schoolFinishZ = -66;
 
   // Consolidated Low-Draw-Call Instanced Scenery
   private cloudInst!: THREE.InstancedMesh;
@@ -457,7 +513,7 @@ export class RingFitScene {
     { x: 14, baseY: 20, z: -72, s: 0.82, phase: 4.2, rot: 2.4 },
   ];
 
-  // Instanced Roadside Foliage & Rocks
+  // Instanced Roadside Foliage & Rocks (Canyon/Meadow group)
   private readonly bushInst: THREE.InstancedMesh;
   private readonly bushPositions: Array<{ x: number; z: number; scale: number; rot: number }> = [];
   private readonly boulderInst: THREE.InstancedMesh;
@@ -471,16 +527,11 @@ export class RingFitScene {
     rot: number;
   }> = [];
 
-  // Real CC0 GLB Instanced Prop Layers (1 draw call each!)
-  private readonly glbInstancedLayers: Array<{
-    mesh: THREE.InstancedMesh;
-    slots: ScenerySlot[];
-  }> = [];
   private landmarkRingsInst!: THREE.InstancedMesh;
   private landmarkRingMat!: THREE.MeshStandardMaterial;
   private readonly landmarkRingSlots: Array<{ x: number; y: number; z: number; phase: number }> = [];
 
-  // Animated CC0 Soaring Parrot (mrdoob/three.js CC0)
+  // Animated CC0 Soaring Parrot (Canyon biome)
   private parrotRoot: THREE.Object3D | null = null;
   private parrotMixer: THREE.AnimationMixer | null = null;
   private parrotAngle = 0;
@@ -539,12 +590,13 @@ export class RingFitScene {
   // Spawning & Higher-Frequency Math Quiz Timing (~2x questions!)
   private obstacleSpawnTimer = 1.8;
   private monsterSpawnTimer = 4.2;
-  private sideMonsterSpawnTimer = 3.4;
+  private sideMonsterSpawnTimer = 2.6;
   private springSpawnTimer = 6.5;
   private coinSpawnTimer = 0.7;
   private quizCooldownSec = 4.8;
   private preQuizCleared = false;
   private dustTimer = 0;
+  private ambientTimer = 0;
   private flameTimer = 0;
   private sweatTimer = 0;
 
@@ -596,19 +648,34 @@ export class RingFitScene {
     this.juice = new JuiceManager(this.scene, lightingCanvas);
     this.juice.setPixelBadgeImage(assets.pixelBadgeImage);
 
+    // Mount all 4 distinct Biome Groups (only the active biome is visible -> 0 wasted draw calls!)
+    this.scene.add(
+      this.biomeGroups.canyon,
+      this.biomeGroups.glacier,
+      this.biomeGroups.volcano,
+      this.biomeGroups.galaxy,
+    );
+    this.biomeGroups.glacier.visible = false;
+    this.biomeGroups.volcano.visible = false;
+    this.biomeGroups.galaxy.visible = false;
+
+    this.monsterSharedMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42 }));
+    this.sideMonsterSharedMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38 }));
+
     // 1. Sky Dome, Sun, Instanced Clouds (1 Draw Call!) & Tight Player-Following Shadow Frustum
     this.buildSkyAndLighting();
 
-    // 2. Canyon Terrain, Animated River, Merged Waterfall, Continuous PBR Track, Horizon Mountains, Grass & Wildflowers
+    // 2. Canyon Terrain, Animated River, Continuous PBR Track, Horizon Mountains, Grass & Wildflowers
     this.buildCanyonAndTrack();
     this.grassInst = this.buildStylizedInstancedGrass();
     this.wildflowerInst = this.buildWildflowerClumps();
 
-    // 3. 3-Palette Puffy Stylized Trees + Watchtowers + CC0 Architecture & Animated Parrot
+    // 3. Distinct Scenery for all 4 Biomes (Meadow/Canyon, Glacier, Volcano, Galaxy)
     this.buildStylizedInstancedTrees();
     this.bushInst = this.buildFloweringBushes();
     this.boulderInst = this.buildJaggedBoulders();
     this.buildRealGltfSceneryAndLandmarks(assets);
+    this.buildGlacierVolcanoGalaxyBiomes();
 
     // 4. Spinning Coins & Pre-Allocated Object Pools
     this.coinInst = this.buildInstancedCoins();
@@ -814,6 +881,10 @@ export class RingFitScene {
     this.bossShotMesh.visible = false;
     this.scene.add(this.bossShotMesh);
 
+    // 彩雲聖若瑟小學 (CWSJ) 3D School Campus Finish Line Landmark (hidden until Boss defeated!)
+    this.schoolFinishGroup = createCwsjSchoolFinishLandmark();
+    this.scene.add(this.schoolFinishGroup);
+
     // Seed decorative coin ribbons
     this.spawnCoinRibbon(1, -18, 5);
     this.spawnCoinRibbon(0, -38, 4);
@@ -867,6 +938,7 @@ export class RingFitScene {
   }
 
   public applyWorldTheme(worldId: WorldThemeId): void {
+    this.currentWorld = worldId;
     const pal = WORLD_PALETTES[worldId] ?? WORLD_PALETTES.canyon;
     this.skyUniforms.uTopColor.value.setHex(pal.skyTop);
     this.skyUniforms.uMidColor.value.setHex(pal.skyMid);
@@ -874,8 +946,6 @@ export class RingFitScene {
     this.riverUniforms.uDeep.value.setHex(pal.riverDeep);
     this.riverUniforms.uTurquoise.value.setHex(pal.riverMid);
     this.riverUniforms.uFoam.value.setHex(pal.riverFoam);
-    this.grassUniforms.uBaseColor.value.setHex(pal.grassBase);
-    this.grassUniforms.uTipColor.value.setHex(pal.grassTip);
     this.grassUniforms.uFogColor.value.setHex(pal.fog);
     this.grassUniforms.uFogDensity.value = pal.fogDensity;
 
@@ -883,11 +953,40 @@ export class RingFitScene {
       this.scene.fog.color.setHex(pal.fog);
       this.scene.fog.density = pal.fogDensity;
     }
-    if (this.meadowMat) {
-      this.meadowMat.color.setHex(pal.meadow);
+    if (this.hemiLight) {
+      this.hemiLight.color.setHex(pal.hemiSky);
+      this.hemiLight.groundColor.setHex(pal.hemiGround);
     }
     if (this.sunLight) {
       this.sunLight.color.setHex(pal.sun);
+    }
+    if (this.roadMat) {
+      this.roadMat.map = this.textures.biomeTrails[worldId];
+      this.roadMat.roughness = worldId === 'glacier' ? 0.36 : 0.86;
+      this.roadMat.needsUpdate = true;
+    }
+    if (this.meadowMat) {
+      this.meadowMat.color.setHex(0xffffff);
+      this.meadowMat.map = this.textures.biomeGrounds[worldId];
+      this.meadowMat.roughness = worldId === 'glacier' ? 0.42 : 0.88;
+      this.meadowMat.needsUpdate = true;
+    }
+    if (this.curbMat) {
+      this.curbMat.color.setHex(pal.curbTint);
+      this.curbMat.roughness = worldId === 'glacier' ? 0.22 : 0.86;
+    }
+
+    // Swap active biome scenery group instantaneously (0 reload, < 60 draw calls!)
+    for (const id of ['canyon', 'glacier', 'volcano', 'galaxy'] as const) {
+      this.biomeGroups[id].visible = id === worldId;
+    }
+    this.syncBiomeLayers(worldId);
+
+    // Biome-themed Monster & Boss color tints!
+    this.monsterSharedMat.color.setHex(pal.monsterTint);
+    this.sideMonsterSharedMat.color.setHex(pal.monsterTint);
+    if (this.bossSharedMat) {
+      this.bossSharedMat.color.setHex(pal.bossTint);
     }
   }
 
@@ -1019,8 +1118,8 @@ export class RingFitScene {
 
     this.obstacleSpawnTimer = 1.8;
     this.monsterSpawnTimer = 4.2;
-    this.sideMonsterSpawnTimer = 3.2;
-    this.springSpawnTimer = 6.2;
+    this.sideMonsterSpawnTimer = 2.6;
+    this.springSpawnTimer = 6.5;
     this.coinSpawnTimer = 1.0;
     this.quizCooldownSec = 4.8; // More frequent math questions (~2x!)
     this.preQuizCleared = false;
@@ -1033,6 +1132,33 @@ export class RingFitScene {
     this.bossGroup.visible = false;
     this.bossGroup.position.set(0, 0, -68);
     this.bossGroup.rotation.set(0, 0, 0);
+
+    this.schoolFinishActive = false;
+    this.schoolFinishReached = false;
+    this.schoolFinishZ = -66;
+    this.schoolFinishGroup.visible = false;
+    this.schoolFinishGroup.position.set(0, 0, -66);
+  }
+
+  /**
+   * Called after Boss is defeated: scatters a huge fountain of Boss-dropped gold coins
+   * across all 3 lanes leading directly to the 彩雲聖若瑟小學 (CWSJ) 3D School Campus Finish Line!
+   */
+  public triggerSchoolFinishRun(): void {
+    if (this.schoolFinishActive) return;
+    this.clearUpcomingObstacles();
+    this.schoolFinishActive = true;
+    this.schoolFinishReached = false;
+    this.schoolFinishZ = -58;
+    this.schoolFinishGroup.visible = true;
+    this.schoolFinishGroup.position.set(0, 0, this.schoolFinishZ);
+
+    // Boss drops a huge celebratory gold coin shower across all 3 lanes!
+    for (const c of this.coins) c.active = false;
+    this.spawnCoinRibbon(0, -12, 10, 0.95);
+    this.spawnCoinRibbon(1, -10, 12, 0.95);
+    this.spawnCoinRibbon(2, -12, 10, 0.95);
+    this.syncCoinsInstanceBuffer(0);
   }
 
   public activateBossEncounter(): void {
@@ -1188,12 +1314,18 @@ export class RingFitScene {
       if (this.dustTimer <= 0) {
         this.dustTimer = Math.max(0.07, 0.21 - clampedIntensity * 0.12);
         this.scratchVec.set(pPos.x, 0.1, pPos.z + 0.32);
-        this.juice.spawnDust(this.scratchVec);
-        if (clampedIntensity > 0.45 && Math.random() < 0.42) {
-          this.scratchVec.set(pPos.x + (Math.random() - 0.5) * 1.6, 0.35, pPos.z + 0.15);
-          this.juice.spawnLeafFlutter(this.scratchVec);
-        }
+        this.juice.spawnDust(this.scratchVec, this.currentWorld);
       }
+    }
+    this.ambientTimer -= dt;
+    if (this.ambientTimer <= 0) {
+      this.ambientTimer = this.currentWorld === 'glacier' || this.currentWorld === 'volcano' ? 0.14 : 0.28;
+      this.scratchVec.set(
+        pPos.x + (Math.random() - 0.5) * 14,
+        this.currentWorld === 'glacier' ? 5.2 : this.currentWorld === 'volcano' ? 0.3 : 2.8,
+        -6 - Math.random() * 18,
+      );
+      this.juice.spawnBiomeAmbient(this.scratchVec, this.currentWorld);
     }
     if (clampedIntensity > 0.8) {
       this.sweatTimer -= dt;
@@ -1212,11 +1344,23 @@ export class RingFitScene {
       }
     }
 
-    // 2. Scroll GPU-instanced canyon, grass blades, CC0 GLB props, parrot & clouds
+    // 2. Scroll GPU-instanced biome scenery, grass/wildflowers, landmarks, parrot & clouds
     this.scrollEnvironment(dt, worldSpeed, comboStreak);
 
+    // 2b. Advance 彩雲聖若瑟小學 (CWSJ) 3D School Finish Line during post-Boss victory coin sprint!
+    if (this.schoolFinishActive) {
+      this.schoolFinishZ += worldSpeed * dt;
+      this.schoolFinishGroup.position.z = this.schoolFinishZ;
+      if (!this.schoolFinishReached && this.schoolFinishZ >= -7.2) {
+        this.schoolFinishReached = true;
+        this.scratchVec.set(pPos.x, 2.2, -1);
+        this.juice.spawnGateConfetti(this.scratchVec);
+        this.callbacks.onSchoolReached();
+      }
+    }
+
     // 3. Higher-Frequency Math Quiz Sprint Zone (~2x questions!) + Boss Encounter
-    if (!this.activeGate) {
+    if (!this.activeGate && !this.schoolFinishActive) {
       if (isBossActive && !this.bossFlyingAway) {
         if (this.bossDodgeTimer > 0) {
           this.bossDodgeTimer = Math.max(0, this.bossDodgeTimer - dt);
@@ -1242,8 +1386,17 @@ export class RingFitScene {
       }
     }
 
-    // 4. Spawn obstacles, track monsters, left/right hand-swipe flank monsters & springs
-    const canSpawnObstacles = !this.preQuizCleared && !this.activeGate && !isBossActive;
+    // 4. Spawn Side-Flank Little Monsters reliably (even between quizzes!) so they swoop in to hit the player!
+    if (!this.activeGate && !isBossActive && !this.schoolFinishActive) {
+      this.sideMonsterSpawnTimer -= dt;
+      if (this.sideMonsterSpawnTimer <= 0) {
+        this.sideMonsterSpawnTimer = 4.6;
+        this.spawnSideMonsterNow(undefined, -28);
+      }
+    }
+
+    // 4b. Spawn lane obstacles, track monsters, spring pads & Risk-Reward Golden Lane
+    const canSpawnObstacles = !this.preQuizCleared && !this.activeGate && !isBossActive && !this.schoolFinishActive;
     if (canSpawnObstacles) {
       this.obstacleSpawnTimer -= dt;
       if (this.obstacleSpawnTimer <= 0) {
@@ -1252,14 +1405,9 @@ export class RingFitScene {
       }
       this.monsterSpawnTimer -= dt;
       if (this.monsterSpawnTimer <= 0) {
-        this.monsterSpawnTimer = 6.8;
+        this.monsterSpawnTimer = 6.2;
         const mLane = Math.floor(Math.random() * 3) as LaneIndex;
         this.spawnMonsterNow(mLane, -70);
-      }
-      this.sideMonsterSpawnTimer -= dt;
-      if (this.sideMonsterSpawnTimer <= 0) {
-        this.sideMonsterSpawnTimer = 6.4;
-        this.spawnSideMonsterNow(undefined, -36);
       }
       this.springSpawnTimer -= dt;
       if (this.springSpawnTimer <= 0) {
@@ -1429,8 +1577,8 @@ export class RingFitScene {
 
     // Console-Grade Nintendo Lighting:
     // 1. Cool sky-blue / lush bounce-green HemisphereLight so shadows have a clean teal-blue tint (zero black mud!)
-    const hemi = new THREE.HemisphereLight(0x9ce2ff, 0x3f8f47, 1.16);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0x9ce2ff, 0x3f8f47, 1.16);
+    this.scene.add(this.hemiLight);
 
     // 2. Warm golden Sun DirectionalLight w/ tight moving ±18 PCFSoftShadowMap frustum
     this.scene.add(this.sunTarget);
@@ -1470,7 +1618,7 @@ export class RingFitScene {
     this.meadowMat = this.track(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        map: this.textures.meadowColor,
+        map: this.textures.biomeGrounds.canyon,
         bumpMap: this.textures.meadowBump,
         bumpScale: 0.045,
         roughnessMap: this.textures.meadowRoughness,
@@ -1578,15 +1726,17 @@ export class RingFitScene {
     const wfCurtain = new THREE.Mesh(this.track(new THREE.PlaneGeometry(11.5, 25)), waterfallMat);
     wfCurtain.position.set(0, 12.2, 0.5);
     wfGroup.add(wfCurtain);
-    this.scene.add(wfGroup);
+    this.biomeGroups.canyon.add(wfGroup);
 
-    // Consolidated UV-Scrolling PBR Dirt Trail + Carved Stone Curbs (2 draw calls total!)
-    this.textures.trailColor.repeat.set(1, 16);
+    // Consolidated UV-Scrolling PBR Trail + Carved Stone Curbs (2 draw calls total!)
+    for (const tex of Object.values(this.textures.biomeTrails)) {
+      tex.repeat.set(1, 16);
+    }
     this.textures.trailBump.repeat.set(1, 16);
     this.textures.trailRoughness.repeat.set(1, 16);
-    const roadMat = this.track(
+    this.roadMat = this.track(
       new THREE.MeshStandardMaterial({
-        map: this.textures.trailColor,
+        map: this.textures.biomeTrails.canyon,
         bumpMap: this.textures.trailBump,
         bumpScale: 0.055,
         roughnessMap: this.textures.trailRoughness,
@@ -1594,7 +1744,7 @@ export class RingFitScene {
         metalness: 0.04,
       }),
     );
-    const roadMesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(8.6, TRACK_LENGTH)), roadMat);
+    const roadMesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(8.6, TRACK_LENGTH)), this.roadMat);
     roadMesh.rotation.x = -Math.PI * 0.5;
     roadMesh.position.set(0, 0, 16 - TRACK_LENGTH * 0.5);
     roadMesh.receiveShadow = true;
@@ -1603,7 +1753,7 @@ export class RingFitScene {
     this.textures.stoneColor.repeat.set(1, 22);
     this.textures.stoneBump.repeat.set(1, 22);
     this.textures.stoneRoughness.repeat.set(1, 22);
-    const curbMat = this.track(
+    this.curbMat = this.track(
       new THREE.MeshStandardMaterial({
         map: this.textures.stoneColor,
         bumpMap: this.textures.stoneBump,
@@ -1620,11 +1770,11 @@ export class RingFitScene {
     const mergedCurbs = this.track(mergeGeometries([leftCurb, rightCurb], false)!);
     leftCurb.dispose();
     rightCurb.dispose();
-    const curbMesh = new THREE.Mesh(mergedCurbs, curbMat);
+    const curbMesh = new THREE.Mesh(mergedCurbs, this.curbMat);
     curbMesh.receiveShadow = true;
     this.scene.add(curbMesh);
 
-    // Consolidated Floating Fantasy Sky Islands + Glowing Crystals (1 InstancedMesh draw call — was 16!)
+    // Consolidated Floating Fantasy Sky Islands + Glowing Crystals (Canyon biome, 1 draw call!)
     const islandGeo = this.track(
       mergeColoredGeos([
         { geo: createJaggedBoulderGeometry(), color: 0x8d8276, pos: [0, -2.2, 0], scale: [4.1, 5.2, 3.8] },
@@ -1639,7 +1789,7 @@ export class RingFitScene {
       this.floatingIslandSlots.length,
     );
     this.syncFloatingIslands(0);
-    this.scene.add(this.floatingIslandInst);
+    this.biomeGroups.canyon.add(this.floatingIslandInst);
   }
 
   private syncFloatingIslands(dt: number): void {
@@ -1744,7 +1894,7 @@ export class RingFitScene {
       inst.setMatrixAt(i, this.dummy.matrix);
     }
     inst.instanceMatrix.needsUpdate = true;
-    this.scene.add(inst);
+    this.biomeGroups.canyon.add(inst);
     return inst;
   }
 
@@ -1825,7 +1975,7 @@ export class RingFitScene {
       inst.setMatrixAt(i, this.dummy.matrix);
     }
     inst.instanceMatrix.needsUpdate = true;
-    this.scene.add(inst);
+    this.biomeGroups.canyon.add(inst);
     return inst;
   }
 
@@ -1865,8 +2015,8 @@ export class RingFitScene {
         const scale = isDistant ? 1.28 + Math.random() * 0.58 : 0.88 + Math.random() * 0.46;
         slots.push({ x, y: -0.1, z, scale, rotY: Math.random() * Math.PI * 2 });
       }
-      this.scene.add(inst);
-      this.glbInstancedLayers.push({ mesh: inst, slots });
+      this.biomeGroups.canyon.add(inst);
+      this.biomeScrollingLayers.canyon.push({ mesh: inst, slots });
     });
   }
 
@@ -1884,7 +2034,7 @@ export class RingFitScene {
       const rot = Math.random() * Math.PI * 2;
       this.bushPositions.push({ x, z, scale, rot });
     }
-    this.scene.add(inst);
+    this.biomeGroups.canyon.add(inst);
     this.syncBushInstances(inst);
     return inst;
   }
@@ -1930,7 +2080,7 @@ export class RingFitScene {
       const y = isBigCliff ? sy * 0.48 : sy * 0.35;
       this.boulderPositions.push({ x, y, z, sx, sy, sz, rot: i * 1.1 });
     }
-    this.scene.add(inst);
+    this.biomeGroups.canyon.add(inst);
     this.syncBoulderInstances(inst);
     return inst;
   }
@@ -1955,8 +2105,8 @@ export class RingFitScene {
   private buildRealGltfSceneryAndLandmarks(assets: LoadedAssets): void {
     const registerLayer = (mesh: THREE.InstancedMesh | null, slots: ScenerySlot[]) => {
       if (!mesh) return;
-      this.scene.add(mesh);
-      this.glbInstancedLayers.push({ mesh, slots });
+      this.biomeGroups.canyon.add(mesh);
+      this.biomeScrollingLayers.canyon.push({ mesh, slots });
     };
 
     // 1. Towering Ancient Stone & Wood Watchtowers w/ ivy & orange pennants (4 grand landmarks = 1 draw call!)
@@ -2014,7 +2164,7 @@ export class RingFitScene {
     );
     this.landmarkRingsInst = new THREE.InstancedMesh(ringEmblemGeo, this.landmarkRingMat, 6);
     this.landmarkRingsInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.scene.add(this.landmarkRingsInst);
+    this.biomeGroups.canyon.add(this.landmarkRingsInst);
 
     // 5. CC0 Kenney Adventurer Camp Tents (4 tents = 1 draw call!)
     const tentSlots: ScenerySlot[] = [
@@ -2056,7 +2206,7 @@ export class RingFitScene {
       const parrot = assets.models.parrot.scene;
       parrot.scale.setScalar(0.032);
       parrot.position.set(-8, 12, -26);
-      this.scene.add(parrot);
+      this.biomeGroups.canyon.add(parrot);
       this.parrotRoot = parrot;
       if (assets.models.parrot.animations.length > 0) {
         this.parrotMixer = new THREE.AnimationMixer(parrot);
@@ -2064,11 +2214,220 @@ export class RingFitScene {
       }
     }
 
-    this.syncGlbInstancedLayers();
+    this.syncBiomeLayers('canyon');
   }
 
-  private syncGlbInstancedLayers(): void {
-    for (const layer of this.glbInstancedLayers) {
+  /**
+   * Builds rich, console-grade stylized 3D environments for Glacier Adventure,
+   * Volcano Adventure, and Galaxy Track (each under 10 extra draw calls via InstancedMesh!).
+   */
+  private buildGlacierVolcanoGalaxyBiomes(): void {
+    const addBiomeLayer = (
+      worldId: WorldThemeId,
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      slots: ScenerySlot[],
+    ) => {
+      const inst = new THREE.InstancedMesh(this.track(geo), this.track(mat), slots.length);
+      inst.receiveShadow = true;
+      this.biomeGroups[worldId].add(inst);
+      this.biomeScrollingLayers[worldId].push({ mesh: inst, slots });
+    };
+
+    // ==================== 1. GLACIER ADVENTURE BIOME (冰川滑道) ====================
+    // Shimmering Stylized Aurora Borealis Ribbon high in the arctic sky (1 draw call)
+    const aurora = createAuroraRibbonMesh(this.riverUniforms.uTime);
+    this.biomeGroups.glacier.add(aurora);
+
+    // 36 Multi-Tiered Snow-Laden Pine Trees (1 draw call)
+    const pineSlots: ScenerySlot[] = [];
+    for (let i = 0; i < 36; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const isDistant = i % 3 === 0;
+      const x = isDistant
+        ? side < 0
+          ? -17 - Math.random() * 14
+          : 25 + Math.random() * 12
+        : side < 0
+          ? -7.6 - Math.random() * 7.5
+          : 7.4 + Math.random() * 3.0;
+      const z = 14 - (i / 36) * TRACK_LENGTH;
+      pineSlots.push({
+        x,
+        y: -0.1,
+        z,
+        scale: isDistant ? 1.3 + Math.random() * 0.55 : 0.85 + Math.random() * 0.45,
+        rotY: Math.random() * Math.PI * 2,
+      });
+    }
+    addBiomeLayer(
+      'glacier',
+      createSnowPineTreeGeometry(),
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.04 }),
+      pineSlots,
+    );
+
+    // 4 Monumental Translucent Frozen Ice Arches spanning over the track (1 draw call)
+    const iceArchSlots: ScenerySlot[] = [
+      { x: 0, y: -0.1, z: -28, scale: 1.0, rotY: 0 },
+      { x: 0, y: -0.1, z: -72, scale: 1.06, rotY: 0 },
+      { x: 0, y: -0.1, z: -116, scale: 1.02, rotY: 0 },
+      { x: 0, y: -0.1, z: -160, scale: 1.08, rotY: 0 },
+    ];
+    addBiomeLayer(
+      'glacier',
+      createFrozenIceArchGeometry(),
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.18,
+        metalness: 0.12,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 0.22,
+        flatShading: true,
+      }),
+      iceArchSlots,
+    );
+
+    // 18 Faceted Turquoise Ice Crystals + Cozy Warm-Amber Wooden Lantern Posts (1 draw call)
+    const glacierPropSlots: ScenerySlot[] = [];
+    for (let i = 0; i < 18; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      glacierPropSlots.push({
+        x: side * (5.9 + (i % 3) * 0.8),
+        y: -0.1,
+        z: 10 - (i / 18) * TRACK_LENGTH,
+        scale: 0.92 + (i % 3) * 0.14,
+        rotY: side < 0 ? 0.25 : -0.25,
+      });
+    }
+    addBiomeLayer(
+      'glacier',
+      createGlacierCrystalAndLanternGeometry(),
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.26,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 0.16,
+        flatShading: true,
+      }),
+      glacierPropSlots,
+    );
+    this.syncBiomeLayers('glacier');
+
+    // ==================== 2. VOLCANO ADVENTURE BIOME (火山遺跡) ====================
+    // Massive Glowing Smoking Volcano Crater Vista on the horizon (1 draw call)
+    const craterMesh = new THREE.Mesh(
+      this.track(createVolcanoCraterVistaGeometry()),
+      this.track(
+        new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.82,
+          emissive: 0x9a3412,
+          emissiveIntensity: 0.28,
+          flatShading: true,
+        }),
+      ),
+    );
+    craterMesh.position.set(-18, -2, -128);
+    this.biomeGroups.volcano.add(craterMesh);
+
+    // 16 Towering Hexagonal Basalt Columns & Floating Ember Shrines (1 draw call)
+    const basaltSlots: ScenerySlot[] = [];
+    for (let i = 0; i < 16; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      basaltSlots.push({
+        x: side < 0 ? -12.5 - (i % 3) * 3.5 : 26.5 + (i % 3) * 3.2,
+        y: -0.2,
+        z: 10 - (i / 16) * TRACK_LENGTH,
+        scale: 0.95 + (i % 3) * 0.22,
+        rotY: i * 0.7,
+      });
+    }
+    addBiomeLayer(
+      'volcano',
+      createHexBasaltColumnsGeometry(),
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.76,
+        emissive: 0xea580c,
+        emissiveIntensity: 0.18,
+        flatShading: true,
+      }),
+      basaltSlots,
+    );
+
+    // 26 Roadside Obsidian Boulders, Magma Crystals & Fiery Spiky Volcanic Ferns (1 draw call)
+    const volcanoPropSlots: ScenerySlot[] = [];
+    for (let i = 0; i < 26; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      volcanoPropSlots.push({
+        x: side < 0 ? -6.3 - (i % 4) * 1.4 : 6.1 + (i % 3) * 1.3,
+        y: -0.1,
+        z: 12 - (i / 26) * TRACK_LENGTH,
+        scale: 0.85 + (i % 4) * 0.18,
+        rotY: i * 1.15,
+      });
+    }
+    addBiomeLayer(
+      'volcano',
+      createVolcanicPropsGeometry(),
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.62,
+        emissive: 0xf97316,
+        emissiveIntensity: 0.22,
+        flatShading: true,
+      }),
+      volcanoPropSlots,
+    );
+    this.syncBiomeLayers('volcano');
+
+    // ==================== 3. GALAXY TRACK BIOME (星空跑道) ====================
+    // Giant Ringed Pastel-Violet Planet floating in the cosmic sky (1 draw call)
+    const planetMesh = new THREE.Mesh(
+      this.track(createRingedPlanetVistaGeometry()),
+      this.track(
+        new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.35,
+          emissive: 0x6366f1,
+          emissiveIntensity: 0.42,
+        }),
+      ),
+    );
+    planetMesh.position.set(22, 34, -125);
+    this.biomeGroups.galaxy.add(planetMesh);
+
+    // 24 Crystalline Star-Pillars & Bioluminescent Cosmic Mushrooms (1 draw call)
+    const galaxyPropSlots: ScenerySlot[] = [];
+    for (let i = 0; i < 24; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      galaxyPropSlots.push({
+        x: side * (6.2 + (i % 3) * 2.2),
+        y: -0.1,
+        z: 12 - (i / 24) * TRACK_LENGTH,
+        scale: 0.9 + (i % 3) * 0.2,
+        rotY: i * 0.9,
+      });
+    }
+    addBiomeLayer(
+      'galaxy',
+      createStarPillarAndFloraGeometry(),
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.28,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 0.38,
+        flatShading: true,
+      }),
+      galaxyPropSlots,
+    );
+    this.syncBiomeLayers('galaxy');
+  }
+
+  private syncBiomeLayers(worldId: WorldThemeId): void {
+    const layers = this.biomeScrollingLayers[worldId];
+    for (const layer of layers) {
       for (let i = 0; i < layer.slots.length; i++) {
         const s = layer.slots[i];
         this.dummy.position.set(s.x, s.y, s.z);
@@ -2290,7 +2649,7 @@ export class RingFitScene {
     if (externalBoss) {
       const clone = externalBoss.clone();
       clone.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh) o.castShadow = true;
+        if ((o as THREE.Mesh).isMesh) o.castShadow = false;
       });
       this.bossGroup.add(clone);
     } else {
@@ -2310,14 +2669,12 @@ export class RingFitScene {
           { geo: new THREE.CylinderGeometry(0.78, 0.62, 0.68, 6), color: 0xffd166, pos: [0, 5.45, 0.15] },
         ]),
       );
-      const bossBody = new THREE.Mesh(
-        bossBodyGeo,
-        this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 })),
-      );
-      bossBody.castShadow = true;
+      this.bossSharedMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 }));
+      const bossBody = new THREE.Mesh(bossBodyGeo, this.bossSharedMat);
+      bossBody.castShadow = false;
       this.bossGroup.add(bossBody);
 
-      const armMat = this.track(new THREE.MeshStandardMaterial({ color: 0x7c3aed, roughness: 0.45 }));
+      const armMat = this.bossSharedMat;
       const armGeo = this.track(new THREE.CapsuleGeometry(0.48, 1.35, 6, 10));
       this.bossLeftArm.position.set(-2.75, 3.0, 0.3);
       const la = new THREE.Mesh(armGeo, armMat);
@@ -2351,9 +2708,10 @@ export class RingFitScene {
   private scrollEnvironment(dt: number, worldSpeed: number, comboStreak = 0): void {
     const dz = worldSpeed * dt;
 
-    // 1. Scroll road, curb & dappled meadow PBR UVs smoothly (0 geometry movement, 0 draw-call overhead!)
-    const trailOffset = (this.textures.trailColor.offset.y + (dz / TRACK_LENGTH) * 16) % 1;
-    this.textures.trailColor.offset.y = trailOffset;
+    // 1. Scroll active biome trail, curb & ground PBR UVs smoothly (0 geometry movement!)
+    const activeTrail = this.textures.biomeTrails[this.currentWorld];
+    const trailOffset = (activeTrail.offset.y + (dz / TRACK_LENGTH) * 16) % 1;
+    activeTrail.offset.y = trailOffset;
     this.textures.trailBump.offset.y = trailOffset;
     this.textures.trailRoughness.offset.y = trailOffset;
 
@@ -2362,80 +2720,81 @@ export class RingFitScene {
     this.textures.stoneBump.offset.y = stoneOffset;
     this.textures.stoneRoughness.offset.y = stoneOffset;
 
-    const meadowOffset = (this.textures.meadowColor.offset.y + (dz / 290) * 15) % 1;
-    this.textures.meadowColor.offset.y = meadowOffset;
-    this.textures.meadowBump.offset.y = meadowOffset;
-    this.textures.meadowRoughness.offset.y = meadowOffset;
+    const activeGround = this.textures.biomeGrounds[this.currentWorld];
+    const groundOffset = (activeGround.offset.y + (dz / 290) * 15) % 1;
+    activeGround.offset.y = groundOffset;
+    this.textures.meadowBump.offset.y = groundOffset;
+    this.textures.meadowRoughness.offset.y = groundOffset;
 
-    // 2. Scroll GPU-instanced stylized grass tufts & wildflower clumps (1 uniform float update!)
-    this.grassUniforms.uScrollZ.value = (this.grassUniforms.uScrollZ.value + dz) % TRACK_LENGTH;
-
-    // 3. Scroll all 3-palette puffy trees, watchtowers & CC0 GLB instanced prop layers
-    for (const layer of this.glbInstancedLayers) {
+    // 2. Scroll active biome instanced prop layers (zero wasted CPU on hidden biomes!)
+    const layers = this.biomeScrollingLayers[this.currentWorld];
+    for (const layer of layers) {
       for (const s of layer.slots) {
         s.z += dz;
         if (s.z > 20) s.z -= TRACK_LENGTH;
       }
     }
-    this.syncGlbInstancedLayers();
+    this.syncBiomeLayers(this.currentWorld);
 
-    // 5. Scroll & animate Landmark Floating Glow Rings (Rainbow glow at x5+ combo!)
-    const now = performance.now() * 0.004;
-    const rainbowPillars = comboStreak >= 5;
-    if (rainbowPillars) {
-      this.landmarkRingMat.emissive.setHSL((now * 0.22) % 1, 0.95, 0.58);
-      this.landmarkRingMat.emissiveIntensity = 2.4;
-    } else {
-      this.landmarkRingMat.emissive.setHex(0xe0f7ff);
-      this.landmarkRingMat.emissiveIntensity = 1.85;
-    }
-    for (let i = 0; i < this.landmarkRingSlots.length; i++) {
-      const r = this.landmarkRingSlots[i];
-      r.z += dz;
-      if (r.z > 20) r.z -= TRACK_LENGTH;
-      this.dummy.position.set(r.x, r.y + Math.sin(now + r.phase) * 0.16, r.z);
-      this.dummy.rotation.set(0, now * (rainbowPillars ? 2.2 : 1.0) + r.phase, 0);
-      this.dummy.scale.setScalar(rainbowPillars ? 1.25 : 1.0);
-      this.dummy.updateMatrix();
-      this.landmarkRingsInst.setMatrixAt(i, this.dummy.matrix);
-    }
-    this.landmarkRingsInst.instanceMatrix.needsUpdate = true;
-
-    // 6. Scroll instanced shaded cumulus clouds
+    // 3. Scroll instanced shaded cumulus clouds (shared across sky domes)
     for (const c of this.cloudSlots) {
       c.z += dz * 0.18;
       if (c.z > 25) c.z -= 160;
     }
     this.syncCloudInstances();
 
-    // 7. Animate floating islands & soaring CC0 Parrot
-    this.syncFloatingIslands(dt);
+    // 4. Canyon-exclusive animated grass, landmark rings, floating islands, parrot, bushes & boulders
+    if (this.currentWorld === 'canyon') {
+      this.grassUniforms.uScrollZ.value = (this.grassUniforms.uScrollZ.value + dz) % TRACK_LENGTH;
 
-    if (this.parrotRoot) {
-      this.parrotAngle += dt * 0.55;
-      const px = Math.sin(this.parrotAngle) * 14;
-      const py = 10.5 + Math.sin(this.parrotAngle * 2) * 1.8;
-      const pz = -32 + Math.cos(this.parrotAngle) * 12;
-      this.parrotRoot.position.set(px, py, pz);
-      this.parrotRoot.rotation.y = Math.atan2(
-        Math.cos(this.parrotAngle) * 14,
-        -Math.sin(this.parrotAngle) * 12,
-      );
-      this.parrotMixer?.update(dt);
-    }
+      const now = performance.now() * 0.004;
+      const rainbowPillars = comboStreak >= 5;
+      if (rainbowPillars) {
+        this.landmarkRingMat.emissive.setHSL((now * 0.22) % 1, 0.95, 0.58);
+        this.landmarkRingMat.emissiveIntensity = 2.4;
+      } else {
+        this.landmarkRingMat.emissive.setHex(0xe0f7ff);
+        this.landmarkRingMat.emissiveIntensity = 1.85;
+      }
+      for (let i = 0; i < this.landmarkRingSlots.length; i++) {
+        const r = this.landmarkRingSlots[i];
+        r.z += dz;
+        if (r.z > 20) r.z -= TRACK_LENGTH;
+        this.dummy.position.set(r.x, r.y + Math.sin(now + r.phase) * 0.16, r.z);
+        this.dummy.rotation.set(0, now * (rainbowPillars ? 2.2 : 1.0) + r.phase, 0);
+        this.dummy.scale.setScalar(rainbowPillars ? 1.25 : 1.0);
+        this.dummy.updateMatrix();
+        this.landmarkRingsInst.setMatrixAt(i, this.dummy.matrix);
+      }
+      this.landmarkRingsInst.instanceMatrix.needsUpdate = true;
 
-    // 8. Scroll flowering bushes & mossy canyon boulders
-    for (const b of this.bushPositions) {
-      b.z += dz;
-      if (b.z > 18) b.z -= TRACK_LENGTH;
-    }
-    this.syncBushInstances(this.bushInst);
+      this.syncFloatingIslands(dt);
 
-    for (const r of this.boulderPositions) {
-      r.z += dz;
-      if (r.z > 22) r.z -= TRACK_LENGTH;
+      if (this.parrotRoot) {
+        this.parrotAngle += dt * 0.55;
+        const px = Math.sin(this.parrotAngle) * 14;
+        const py = 10.5 + Math.sin(this.parrotAngle * 2) * 1.8;
+        const pz = -32 + Math.cos(this.parrotAngle) * 12;
+        this.parrotRoot.position.set(px, py, pz);
+        this.parrotRoot.rotation.y = Math.atan2(
+          Math.cos(this.parrotAngle) * 14,
+          -Math.sin(this.parrotAngle) * 12,
+        );
+        this.parrotMixer?.update(dt);
+      }
+
+      for (const b of this.bushPositions) {
+        b.z += dz;
+        if (b.z > 18) b.z -= TRACK_LENGTH;
+      }
+      this.syncBushInstances(this.bushInst);
+
+      for (const r of this.boulderPositions) {
+        r.z += dz;
+        if (r.z > 22) r.z -= TRACK_LENGTH;
+      }
+      this.syncBoulderInstances(this.boulderInst);
     }
-    this.syncBoulderInstances(this.boulderInst);
   }
 
   private spawnRandomObstacle(): void {
@@ -2590,6 +2949,7 @@ export class RingFitScene {
     this.bossFlyVel.set(6.5, 22, -26);
     const pos = this.bossGroup.position.clone().add(this.scratchVec2.set(0, 2.5, 0));
     this.juice.triggerBossVictory(pos);
+    this.triggerSchoolFinishRun();
     this.callbacks.onBossDefeated(pos);
   }
 
@@ -2653,10 +3013,7 @@ export class RingFitScene {
         { geo: new THREE.CapsuleGeometry(0.14, 0.36, 4, 8), color: 0xc026d3, pos: [0.82, 0.88, 0.12], rot: [0, 0, 0.65] },
       ]),
     );
-    const body = new THREE.Mesh(
-      monsterGeo,
-      this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42 })),
-    );
+    const body = new THREE.Mesh(monsterGeo, this.monsterSharedMat);
     group.add(body);
 
     const targetRing = new THREE.Mesh(
@@ -2701,10 +3058,7 @@ export class RingFitScene {
         { geo: new THREE.ConeGeometry(0.28, 0.62, 4), color: 0xf97316, pos: [0.62, 0.14, -0.05], rot: [0, 0, -Math.PI * 0.5] },
       ]),
     );
-    const body = new THREE.Mesh(
-      impGeo,
-      this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38 })),
-    );
+    const body = new THREE.Mesh(impGeo, this.sideMonsterSharedMat);
     group.add(body);
 
     const badgeCanvas = document.createElement('canvas');
@@ -2877,18 +3231,30 @@ export class RingFitScene {
         return;
       }
 
-      const approachMul = m.z > -9.5 && m.z < 2.5 ? 0.48 : 0.92;
+      const approachMul = m.z > -11.0 && m.z < 1.5 ? 0.52 : 0.96;
       m.z += worldSpeed * approachMul * dt;
-      const sideOffset = m.side === 'left' ? -1.42 : 1.42;
+
+      // Swoop inward from ±2.2m flank straight toward the player's shoulder (±0.32m) to hit them!
+      const sign = m.side === 'left' ? -1 : 1;
+      const swoopT = Math.max(0, Math.min(1, (m.z + 10.5) / 10.5));
+      const sideOffset = sign * (2.25 - swoopT * 1.93);
       const targetX = playerPos.x + sideOffset;
-      const curX = m.group.position.x + (targetX - m.group.position.x) * Math.min(1, dt * 6);
-      const hoverY = 1.5 + Math.sin(now + m.phase) * 0.22;
+      const curX = m.group.position.x + (targetX - m.group.position.x) * Math.min(1, dt * 8.5);
+      const hoverY = 1.48 - swoopT * 0.25 + Math.sin(now + m.phase) * 0.18;
       m.group.position.set(curX, hoverY, m.z);
 
-      // Playful fluttering hover tilt
-      m.group.rotation.z = Math.sin(now * 2.1 + m.phase) * 0.16;
+      // Lean menacingly inward as it dives toward the runner
+      m.group.rotation.z = -sign * swoopT * 0.36 + Math.sin(now * 2.1 + m.phase) * 0.12;
 
-      if (!m.missed && m.z > 3.6) {
+      if (!m.missed && m.z >= -0.35 && m.z <= 1.05) {
+        m.missed = true;
+        this.juice.addShake(0.42);
+        this.juice.triggerWrongGate(m.group.position);
+        this.callbacks.onSideMonsterHit(m.side, m.group.position.clone());
+        // Bounce off after hitting the player
+        m.defeated = true;
+        m.flyVel.set(sign * 8, 6, 8);
+      } else if (!m.missed && m.z > 3.6) {
         m.missed = true;
         this.callbacks.onSideMonsterMissed(m.side);
       }

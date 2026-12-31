@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { WorldThemeId } from '../logic/ProgressionManager';
 
 export interface ProceduralTextureBundle {
   barkColor: THREE.CanvasTexture;
@@ -14,14 +15,19 @@ export interface ProceduralTextureBundle {
   meadowRoughness: THREE.CanvasTexture;
   crateColor: THREE.CanvasTexture;
   crateBump: THREE.CanvasTexture;
+  // Biome-specific trail & ground maps for instant 0-reload swapping!
+  biomeTrails: Record<WorldThemeId, THREE.CanvasTexture>;
+  biomeGrounds: Record<WorldThemeId, THREE.CanvasTexture>;
   dispose: () => void;
 }
 
 /**
  * Generates crisp, painterly Nintendo-stylized procedural PBR CanvasTextures
- * (albedo + bump + matte roughness) for the sunlit dirt trail, lush dappled
- * emerald meadow, carved ancient stone, bark, and wooden props—eliminating
- * flat untextured plastic surfaces at zero network cost.
+ * (albedo + bump + matte roughness) for all 4 Biomes:
+ * - Meadow/Canyon: warm sunlit pebble dirt trail + dappled emerald grass
+ * - Glacier: sparkling packed snow trail w/ boot tracks & icy patches + snowfield
+ * - Volcano: charred basalt & terracotta stone path w/ glowing magma cracks + volcanic ground
+ * - Galaxy: cosmic indigo starlight track w/ glowing constellation lines + starry nebula ground
  */
 export function createProceduralTextures(): ProceduralTextureBundle {
   const barkColor = makeBarkTexture(false);
@@ -29,14 +35,38 @@ export function createProceduralTextures(): ProceduralTextureBundle {
   const stoneColor = makeStoneTexture('color');
   const stoneBump = makeStoneTexture('bump');
   const stoneRoughness = makeStoneTexture('roughness');
-  const trailColor = makeDirtTrailTexture('color');
+
+  const canyonTrail = makeDirtTrailTexture('color');
+  const glacierTrail = makeGlacierTrailTexture();
+  const volcanoTrail = makeVolcanoTrailTexture();
+  const galaxyTrail = makeGalaxyTrailTexture();
+
   const trailBump = makeDirtTrailTexture('bump');
   const trailRoughness = makeDirtTrailTexture('roughness');
-  const meadowColor = makeMeadowTexture('color');
+
+  const canyonGround = makeMeadowTexture('color');
+  const glacierGround = makeGlacierGroundTexture();
+  const volcanoGround = makeVolcanoGroundTexture();
+  const galaxyGround = makeGalaxyGroundTexture();
+
   const meadowBump = makeMeadowTexture('bump');
   const meadowRoughness = makeMeadowTexture('roughness');
   const crateColor = makeWoodPlankTexture(false);
   const crateBump = makeWoodPlankTexture(true);
+
+  const biomeTrails: Record<WorldThemeId, THREE.CanvasTexture> = {
+    canyon: canyonTrail,
+    glacier: glacierTrail,
+    volcano: volcanoTrail,
+    galaxy: galaxyTrail,
+  };
+
+  const biomeGrounds: Record<WorldThemeId, THREE.CanvasTexture> = {
+    canyon: canyonGround,
+    glacier: glacierGround,
+    volcano: volcanoGround,
+    galaxy: galaxyGround,
+  };
 
   return {
     barkColor,
@@ -44,30 +74,47 @@ export function createProceduralTextures(): ProceduralTextureBundle {
     stoneColor,
     stoneBump,
     stoneRoughness,
-    trailColor,
+    trailColor: canyonTrail,
     trailBump,
     trailRoughness,
-    meadowColor,
+    meadowColor: canyonGround,
     meadowBump,
     meadowRoughness,
     crateColor,
     crateBump,
+    biomeTrails,
+    biomeGrounds,
     dispose: () => {
       barkColor.dispose();
       barkBump.dispose();
       stoneColor.dispose();
       stoneBump.dispose();
       stoneRoughness.dispose();
-      trailColor.dispose();
+      canyonTrail.dispose();
+      glacierTrail.dispose();
+      volcanoTrail.dispose();
+      galaxyTrail.dispose();
       trailBump.dispose();
       trailRoughness.dispose();
-      meadowColor.dispose();
+      canyonGround.dispose();
+      glacierGround.dispose();
+      volcanoGround.dispose();
+      galaxyGround.dispose();
       meadowBump.dispose();
       meadowRoughness.dispose();
       crateColor.dispose();
       crateBump.dispose();
     },
   };
+}
+
+function finalizeRepeatTex(canvas: HTMLCanvasElement, rx: number, ry: number, srgb = true): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(rx, ry);
+  if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 function makeBarkTexture(isBump: boolean): THREE.CanvasTexture {
@@ -100,21 +147,7 @@ function makeBarkTexture(isBump: boolean): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  ctx.strokeStyle = isBump ? '#303030' : 'rgba(54, 29, 14, 0.35)';
-  ctx.lineWidth = 1.5;
-  for (let y = 16; y < 256; y += 28) {
-    ctx.beginPath();
-    ctx.moveTo((y * 7) % 80, y);
-    ctx.lineTo(((y * 7) % 80) + 22, y + 3);
-    ctx.stroke();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 2);
-  if (!isBump) tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return finalizeRepeatTex(canvas, 2, 2, !isBump);
 }
 
 function makeStoneTexture(mode: 'color' | 'bump' | 'roughness'): THREE.CanvasTexture {
@@ -143,16 +176,12 @@ function makeStoneTexture(mode: 'color' | 'bump' | 'roughness'): THREE.CanvasTex
         const g = 212 + shade * 2;
         ctx.fillStyle = `rgb(${g},${g},${g})`;
       } else {
-        const cr = 186 + shade * 2;
-        const cg = 178 + shade * 2;
-        const cb = 162 + shade * 2;
-        ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+        ctx.fillStyle = `rgb(${186 + shade * 2},${178 + shade * 2},${162 + shade * 2})`;
       }
       ctx.beginPath();
       ctx.roundRect(bx + 3, by + 3, colW - 6, rowH - 6, 5);
       ctx.fill();
 
-      // Subtle warm sunlit top bevel on each carved stone block
       if (mode === 'color') {
         ctx.fillStyle = 'rgba(255, 248, 224, 0.22)';
         ctx.fillRect(bx + 5, by + 4, colW - 10, 4);
@@ -160,22 +189,7 @@ function makeStoneTexture(mode: 'color' | 'bump' | 'roughness'): THREE.CanvasTex
     }
   }
 
-  // Mossy green crevices & weathered speckles
-  if (mode === 'color') {
-    ctx.fillStyle = 'rgba(78, 162, 72, 0.32)';
-    for (let i = 0; i < 20; i++) {
-      ctx.beginPath();
-      ctx.arc((i * 47) % 256, (i * 61) % 256, 6 + (i % 6), 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 3);
-  if (mode === 'color') tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return finalizeRepeatTex(canvas, 2, 3, mode === 'color');
 }
 
 function makeDirtTrailTexture(mode: 'color' | 'bump' | 'roughness'): THREE.CanvasTexture {
@@ -185,27 +199,24 @@ function makeDirtTrailTexture(mode: 'color' | 'bump' | 'roughness'): THREE.Canva
   const ctx = canvas.getContext('2d')!;
 
   if (mode === 'color') {
-    // Warm sunlit earthy golden-ochre running trail with subtly worn foot tracks!
     const grad = ctx.createLinearGradient(0, 0, 512, 0);
-    grad.addColorStop(0.0, '#78b84c'); // Soft mossy grass encroachment on far left edge
+    grad.addColorStop(0.0, '#78b84c');
     grad.addColorStop(0.045, '#c98b44');
     grad.addColorStop(0.14, '#e9b86c');
-    grad.addColorStop(0.32, '#f5d28c'); // Left lane worn sunlit center
-    grad.addColorStop(0.5, '#f9dc9c'); // Center lane bright warm path
-    grad.addColorStop(0.68, '#f5d28c'); // Right lane worn sunlit center
+    grad.addColorStop(0.32, '#f5d28c');
+    grad.addColorStop(0.5, '#f9dc9c');
+    grad.addColorStop(0.68, '#f5d28c');
     grad.addColorStop(0.86, '#e9b86c');
     grad.addColorStop(0.955, '#c98b44');
-    grad.addColorStop(1.0, '#78b84c'); // Soft mossy grass encroachment on far right edge
+    grad.addColorStop(1.0, '#78b84c');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 512);
 
-    // Subtle soft worn foot-track bands along the 3 runner lanes
     ctx.fillStyle = 'rgba(202, 138, 68, 0.14)';
     for (const laneCenter of [108, 256, 404]) {
       ctx.fillRect(laneCenter - 28, 0, 56, 512);
     }
 
-    // Painterly raked earth brushstrokes & smooth sunlit pebbles
     for (let i = 0; i < 360; i++) {
       const x = 22 + ((i * 113) % 468);
       const y = (i * 197) % 512;
@@ -222,7 +233,6 @@ function makeDirtTrailTexture(mode: 'color' | 'bump' | 'roughness'): THREE.Canva
       ctx.fill();
     }
 
-    // Soft organic grass tufts encroaching along both shoulders
     for (let i = 0; i < 52; i++) {
       const y = (i * 29) % 512;
       const r = 7 + (i % 7);
@@ -235,24 +245,7 @@ function makeDirtTrailTexture(mode: 'color' | 'bump' | 'roughness'): THREE.Canva
       ctx.fill();
     }
 
-    // Crisp painted white 3-lane divider dashes (matches ±1.25 inside 8.6-wide road)
-    ctx.fillStyle = 'rgba(255, 252, 240, 0.84)';
-    ctx.beginPath();
-    ctx.roundRect(175, 44, 10, 224, 5);
-    ctx.roundRect(327, 44, 10, 224, 5);
-    ctx.fill();
-
-    // Soft luminous sky-cyan forward guide chevron
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.38)';
-    ctx.beginPath();
-    ctx.moveTo(256, 350);
-    ctx.lineTo(296, 392);
-    ctx.lineTo(280, 408);
-    ctx.lineTo(256, 382);
-    ctx.lineTo(232, 408);
-    ctx.lineTo(216, 392);
-    ctx.closePath();
-    ctx.fill();
+    drawLaneDashesAndChevron(ctx, 'rgba(255, 252, 240, 0.84)', 'rgba(56, 189, 248, 0.38)');
   } else if (mode === 'bump') {
     ctx.fillStyle = '#808080';
     ctx.fillRect(0, 0, 512, 512);
@@ -266,7 +259,6 @@ function makeDirtTrailTexture(mode: 'color' | 'bump' | 'roughness'): THREE.Canva
       ctx.fill();
     }
   } else {
-    // High stylized matte roughness (0.82 - 0.94 -> 210 - 240) so sunlight spreads softly without plastic glare!
     ctx.fillStyle = '#dcdcdc';
     ctx.fillRect(0, 0, 512, 512);
     for (let i = 0; i < 240; i++) {
@@ -279,12 +271,169 @@ function makeDirtTrailTexture(mode: 'color' | 'bump' | 'roughness'): THREE.Canva
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 2);
-  if (mode === 'color') tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return finalizeRepeatTex(canvas, 1, 16, mode === 'color');
+}
+
+function drawLaneDashesAndChevron(
+  ctx: CanvasRenderingContext2D,
+  dashColor: string,
+  chevronColor: string,
+): void {
+  ctx.fillStyle = dashColor;
+  ctx.beginPath();
+  ctx.roundRect(175, 44, 10, 224, 5);
+  ctx.roundRect(327, 44, 10, 224, 5);
+  ctx.fill();
+
+  ctx.fillStyle = chevronColor;
+  ctx.beginPath();
+  ctx.moveTo(256, 350);
+  ctx.lineTo(296, 392);
+  ctx.lineTo(280, 408);
+  ctx.lineTo(256, 382);
+  ctx.lineTo(232, 408);
+  ctx.lineTo(216, 392);
+  ctx.closePath();
+  ctx.fill();
+}
+
+/**
+ * Glacier Biome Trail: Sparkling packed snow path with soft boot-track grooves,
+ * brushed snowdrifts on edges, and exposed glossy turquoise ice patches!
+ */
+function makeGlacierTrailTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 512, 0);
+  grad.addColorStop(0.0, '#bae6fd');
+  grad.addColorStop(0.08, '#e0f2fe');
+  grad.addColorStop(0.3, '#f0f9ff');
+  grad.addColorStop(0.5, '#ffffff');
+  grad.addColorStop(0.7, '#f0f9ff');
+  grad.addColorStop(0.92, '#e0f2fe');
+  grad.addColorStop(1.0, '#bae6fd');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle icy-blue boot-track grooves
+  ctx.fillStyle = 'rgba(125, 211, 252, 0.22)';
+  for (const laneCenter of [108, 256, 404]) {
+    ctx.fillRect(laneCenter - 26, 0, 52, 512);
+  }
+
+  // Exposed glossy turquoise ice patches
+  for (let i = 0; i < 16; i++) {
+    const x = 55 + ((i * 137) % 400);
+    const y = (i * 97) % 512;
+    const g = ctx.createRadialGradient(x, y, 4, x, y, 28 + (i % 4) * 9);
+    g.addColorStop(0, 'rgba(56, 189, 248, 0.42)');
+    g.addColorStop(0.7, 'rgba(125, 211, 252, 0.22)');
+    g.addColorStop(1, 'rgba(186, 230, 253, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(x, y, 36, 22, (i % 5) * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Sparkling sunlit snow crystals
+  ctx.fillStyle = '#ffffff';
+  for (let i = 0; i < 120; i++) {
+    ctx.beginPath();
+    ctx.arc((i * 83) % 512, (i * 151) % 512, 1.8 + (i % 3), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  drawLaneDashesAndChevron(ctx, 'rgba(14, 165, 233, 0.65)', 'rgba(56, 189, 248, 0.55)');
+  return finalizeRepeatTex(canvas, 1, 16, true);
+}
+
+/**
+ * Volcano Biome Trail: Charred basalt & warm terracotta volcanic stone path
+ * edged with glowing golden-orange magma cracks and subtle ash dust!
+ */
+function makeVolcanoTrailTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 512, 0);
+  grad.addColorStop(0.0, '#f97316');
+  grad.addColorStop(0.04, '#5c342e');
+  grad.addColorStop(0.16, '#7c4a3a');
+  grad.addColorStop(0.5, '#9a5b44');
+  grad.addColorStop(0.84, '#7c4a3a');
+  grad.addColorStop(0.96, '#5c342e');
+  grad.addColorStop(1.0, '#f97316');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Stylized hexagonal/angular volcanic basalt flagstones
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 6; c++) {
+      const x = c * 86 + (r % 2) * 32;
+      const y = r * 64;
+      ctx.fillStyle = (r + c) % 2 === 0 ? 'rgba(68, 36, 36, 0.28)' : 'rgba(194, 108, 72, 0.22)';
+      ctx.beginPath();
+      ctx.roundRect(x + 4, y + 4, 76, 54, 10);
+      ctx.fill();
+    }
+  }
+
+  // Glowing golden-orange magma cracks along both trail shoulders
+  ctx.strokeStyle = 'rgba(255, 196, 61, 0.85)';
+  ctx.lineWidth = 4;
+  for (let i = 0; i < 10; i++) {
+    const y = i * 54;
+    ctx.beginPath();
+    ctx.moveTo(12, y);
+    ctx.lineTo(38 + (i % 3) * 10, y + 22);
+    ctx.lineTo(22, y + 46);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(500, y + 12);
+    ctx.lineTo(474 - (i % 3) * 10, y + 32);
+    ctx.lineTo(490, y + 52);
+    ctx.stroke();
+  }
+
+  drawLaneDashesAndChevron(ctx, 'rgba(254, 240, 138, 0.82)', 'rgba(251, 146, 60, 0.65)');
+  return finalizeRepeatTex(canvas, 1, 16, true);
+}
+
+/**
+ * Galaxy Biome Trail: Deep cosmic indigo-violet starlight track with luminous
+ * neon-cyan & magenta constellation dashes!
+ */
+function makeGalaxyTrailTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 512, 0);
+  grad.addColorStop(0.0, '#a855f7');
+  grad.addColorStop(0.06, '#2e1065');
+  grad.addColorStop(0.5, '#3b1d7a');
+  grad.addColorStop(0.94, '#2e1065');
+  grad.addColorStop(1.0, '#a855f7');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Sparkling starfield embedded in the cosmic glass track
+  for (let i = 0; i < 160; i++) {
+    ctx.fillStyle = i % 3 === 0 ? '#38bdf8' : i % 3 === 1 ? '#f0abfc' : '#fef08a';
+    ctx.beginPath();
+    ctx.arc((i * 97) % 512, (i * 163) % 512, 1.5 + (i % 3), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  drawLaneDashesAndChevron(ctx, 'rgba(56, 189, 248, 0.88)', 'rgba(240, 171, 252, 0.62)');
+  return finalizeRepeatTex(canvas, 1, 16, true);
 }
 
 function makeMeadowTexture(mode: 'color' | 'bump' | 'roughness'): THREE.CanvasTexture {
@@ -294,11 +443,9 @@ function makeMeadowTexture(mode: 'color' | 'bump' | 'roughness'): THREE.CanvasTe
   const ctx = canvas.getContext('2d')!;
 
   if (mode === 'color') {
-    // Rich Nintendo sunlit emerald-to-lime painted meadow with dappled sun patches & tiny clover dots!
     ctx.fillStyle = '#53b846';
     ctx.fillRect(0, 0, 512, 512);
 
-    // Broad dappled warm sunlit meadow patches & cool emerald shadow pockets
     for (let i = 0; i < 48; i++) {
       const x = (i * 131) % 512;
       const y = (i * 193) % 512;
@@ -315,7 +462,6 @@ function makeMeadowTexture(mode: 'color' | 'bump' | 'roughness'): THREE.CanvasTe
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
     }
 
-    // Painterly short grass-blade strokes
     for (let i = 0; i < 520; i++) {
       const x = (i * 89) % 512;
       const y = (i * 149) % 512;
@@ -331,36 +477,88 @@ function makeMeadowTexture(mode: 'color' | 'bump' | 'roughness'): THREE.CanvasTe
       ctx.lineTo(x + ((i % 5) - 2) * 2, y - 8 - (i % 6));
       ctx.stroke();
     }
-
-    // Tiny subtle wildflower speckles across the turf
-    for (let i = 0; i < 42; i++) {
-      const x = (i * 167) % 512;
-      const y = (i * 229) % 512;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 252, 224, 0.62)' : 'rgba(254, 240, 138, 0.68)';
-      ctx.beginPath();
-      ctx.arc(x, y, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
   } else if (mode === 'bump') {
     ctx.fillStyle = '#808080';
     ctx.fillRect(0, 0, 512, 512);
     for (let i = 0; i < 480; i++) {
-      const x = (i * 89) % 512;
-      const y = (i * 149) % 512;
       ctx.fillStyle = i % 2 === 0 ? '#9c9c9c' : '#646464';
-      ctx.fillRect(x, y, 3, 9);
+      ctx.fillRect((i * 89) % 512, (i * 149) % 512, 3, 9);
     }
   } else {
     ctx.fillStyle = '#e6e6e6';
     ctx.fillRect(0, 0, 512, 512);
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(14, 15);
-  if (mode === 'color') tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return finalizeRepeatTex(canvas, 14, 15, mode === 'color');
+}
+
+function makeGlacierGroundTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#e6f6ff';
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 40; i++) {
+    const x = (i * 127) % 512;
+    const y = (i * 181) % 512;
+    const r = 42 + (i % 4) * 18;
+    const g = ctx.createRadialGradient(x, y, 4, x, y, r);
+    g.addColorStop(0, i % 2 === 0 ? 'rgba(255,255,255,0.65)' : 'rgba(147,197,253,0.32)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  return finalizeRepeatTex(canvas, 14, 15, true);
+}
+
+function makeVolcanoGroundTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#7c4338';
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 48; i++) {
+    const x = (i * 113) % 512;
+    const y = (i * 173) % 512;
+    const r = 36 + (i % 4) * 16;
+    const g = ctx.createRadialGradient(x, y, 4, x, y, r);
+    g.addColorStop(0, i % 3 === 0 ? 'rgba(249,115,22,0.28)' : 'rgba(88,36,52,0.34)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  return finalizeRepeatTex(canvas, 14, 15, true);
+}
+
+function makeGalaxyGroundTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#1e1646';
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 36; i++) {
+    const x = (i * 139) % 512;
+    const y = (i * 191) % 512;
+    const r = 46 + (i % 4) * 18;
+    const g = ctx.createRadialGradient(x, y, 4, x, y, r);
+    g.addColorStop(0, i % 2 === 0 ? 'rgba(139,92,246,0.35)' : 'rgba(56,189,248,0.26)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  ctx.fillStyle = '#e0f2fe';
+  for (let i = 0; i < 90; i++) {
+    ctx.beginPath();
+    ctx.arc((i * 79) % 512, (i * 137) % 512, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return finalizeRepeatTex(canvas, 14, 15, true);
 }
 
 function makeWoodPlankTexture(isBump: boolean): THREE.CanvasTexture {
@@ -382,17 +580,7 @@ function makeWoodPlankTexture(isBump: boolean): THREE.CanvasTexture {
         ? '#c78548'
         : '#ad6d36';
     ctx.fillRect(0, i * plankH + 1, 128, plankH - 2);
-    ctx.strokeStyle = isBump ? '#3a3a3a' : 'rgba(92, 48, 18, 0.35)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(0, i * plankH + 10);
-    ctx.bezierCurveTo(40, i * plankH + 6, 85, i * plankH + 14, 128, i * plankH + 9);
-    ctx.stroke();
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  if (!isBump) tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return finalizeRepeatTex(canvas, 1, 1, !isBump);
 }

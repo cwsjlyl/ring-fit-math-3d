@@ -222,12 +222,34 @@ export class JuiceManager {
     this.spawnBurst(worldPos, 10, [0xffd166, 0xfff3b0, 0xf59e0b], 5.5, 0.42, -5);
   }
 
-  public spawnDust(worldPos: THREE.Vector3): void {
-    this.spawnBurst(worldPos, 2, [0xfde68a, 0xe7d3a7, 0xffffff], 2.4, 0.36, 1.35);
+  public spawnDust(worldPos: THREE.Vector3, worldId: 'canyon' | 'glacier' | 'volcano' | 'galaxy' = 'canyon'): void {
+    const palettes = {
+      canyon: [0xfde68a, 0xe7d3a7, 0xffffff],
+      glacier: [0xffffff, 0xe0f2fe, 0xbae6fd],
+      volcano: [0xfb923c, 0xfacc15, 0xf97316],
+      galaxy: [0x38bdf8, 0xc084fc, 0xf0abfc],
+    };
+    this.spawnBurst(worldPos, 2, palettes[worldId], 2.5, 0.38, worldId === 'volcano' ? 2.4 : 1.35);
   }
 
   public spawnLeafFlutter(worldPos: THREE.Vector3): void {
     this.spawnBurst(worldPos, 2, [0x9ef048, 0xfacc15, 0xff8a75, 0x4ade80], 3.1, 0.62, -1.6);
+  }
+
+  public spawnBiomeAmbient(worldPos: THREE.Vector3, worldId: 'canyon' | 'glacier' | 'volcano' | 'galaxy'): void {
+    if (worldId === 'glacier') {
+      // Gently drifting sparkling snowfall particles
+      this.spawnBurst(worldPos, 2, [0xffffff, 0xe0f2fe, 0x7dd3fc], 1.6, 1.35, -1.4);
+    } else if (worldId === 'volcano') {
+      // Rising glowing golden-orange volcanic embers
+      this.spawnBurst(worldPos, 2, [0xffb703, 0xff6b1a, 0xfff07a], 2.6, 1.05, 3.2);
+    } else if (worldId === 'galaxy') {
+      // Floating luminous cosmic stardust
+      this.spawnBurst(worldPos, 2, [0x38bdf8, 0xf0abfc, 0xfef08a], 1.8, 1.15, 0.6);
+    } else {
+      // Meadow sunlit fluttering leaves
+      this.spawnBurst(worldPos, 1, [0x9ef048, 0xfacc15, 0xff8a75], 2.2, 0.78, -1.2);
+    }
   }
 
   public spawnFeverFlame(worldPos: THREE.Vector3): void {

@@ -62,6 +62,7 @@ export interface RingFitDebugBridge {
   spawnQuizNow: (isBossUltimate?: boolean) => MathQuestion;
   resolveCurrentGate: (answerCorrect: boolean) => void;
   triggerBossNow: () => void;
+  triggerSchoolFinishNow: () => void;
   finishGameNow: () => void;
   setSafetyWarning: (active: boolean) => void;
   openShop: () => void;
@@ -291,6 +292,15 @@ class RingFitMathApp {
           'fever',
         );
       },
+      onSideMonsterHit: (side) => {
+        this.audio.play('bump');
+        this.hud.showCallout(
+          side === 'left'
+            ? '💥 被左邊小怪物撞到！下次揮左手（或按 Q）打飛佢！'
+            : '💥 被右邊小怪物撞到！下次揮右手（或按 R）打飛佢！',
+          'warn',
+        );
+      },
       onSideMonsterMissed: (side) => {
         this.hud.showCallout(
           side === 'left'
@@ -333,14 +343,19 @@ class RingFitMathApp {
         this.state.bossDefeated = true;
         this.audio.play('boss_hit');
         this.audio.play('victory');
-        this.scene3d.player.setVictoryMode(true);
         const winText =
           this.state.config.playMode === 'raid'
-            ? '🏆 太勁啦！全班合力擊飛 500HP 巨型魔王！'
-            : '太勁啦！懶惰數字獸被你擊飛上太空！';
+            ? '🏆 全班合力擊飛巨型魔王！快啲掃晒金幣跑返彩雲聖若瑟小學！'
+            : '🏆 擊飛懶惰數字獸！掃晒跌出嚟嘅金幣，衝返彩雲聖若瑟小學終點！';
         this.hud.showCallout(winText, 'fever');
-        this.bossVictoryDelaySec = 2.4;
+        this.bossVictoryDelaySec = 7.5;
         this.state.phase = 'boss_victory';
+      },
+      onSchoolReached: () => {
+        this.audio.play('victory');
+        this.scene3d.player.setVictoryMode(true);
+        this.hud.showCallout('🏫 成功返到彩雲聖若瑟小學！滿載而歸！', 'fever');
+        this.bossVictoryDelaySec = Math.min(this.bossVictoryDelaySec, 1.15);
       },
     });
 
@@ -377,7 +392,7 @@ class RingFitMathApp {
     const becameReady = this.state.addRingBlastCharge(amount);
     if (becameReady) {
       this.audio.play('fever');
-      this.hud.showCallout('⚡ 黃金衝擊波已儲滿 100%！按 E 鍵或點擊絕招鍵橫掃全場！', 'fever');
+      this.hud.showCallout('⚡ 黃金衝擊波儲滿 100%！雙手高舉 V 字 / 按 E 鍵橫掃全場！', 'fever');
     }
   }
 
@@ -709,23 +724,30 @@ class RingFitMathApp {
         this.scene3d.renderAmbient(dt);
         break;
 
-      case 'boss_victory':
-        this.scene3d.updateGameplay(
+      case 'boss_victory': {
+        const input = this.sampleActiveInput(dt, nowMs);
+        this.lastInput = input;
+        const victoryIntensity = Math.max(0.58, input.runIntensity);
+        const { distanceDelta } = this.scene3d.updateGameplay(
           dt,
-          1,
-          'stand',
-          0.35,
+          input.lane,
+          input.posture,
+          victoryIntensity,
           true,
           true,
           100,
           true,
           this.state.streak,
+          input.armPose,
         );
+        this.state.exercise.distanceMeters += distanceDelta;
+        this.hud.updateHudFrame(this.state, null, input.lane, input.posture, victoryIntensity);
         this.bossVictoryDelaySec -= dt;
         if (this.bossVictoryDelaySec <= 0) {
           this.finishGame();
         }
         break;
+      }
 
       case 'playing': {
         const input = this.sampleActiveInput(dt, nowMs);
@@ -737,7 +759,7 @@ class RingFitMathApp {
           break;
         }
 
-        if (this.fallback.consumeRingBlastRequest()) {
+        if (this.fallback.consumeRingBlastRequest() || (input.ringBlastTriggered && this.state.canFireRingBlast())) {
           this.tryFireRingBlast();
         }
 
@@ -949,6 +971,13 @@ class RingFitMathApp {
         this.state.bossActive = true;
         this.state.bossCharge = 85;
         this.scene3d.activateBossEncounter();
+      },
+      triggerSchoolFinishNow: () => {
+        this.state.bossActive = true;
+        this.state.bossDefeated = true;
+        this.scene3d.triggerSchoolFinishRun();
+        this.bossVictoryDelaySec = 7.5;
+        this.state.phase = 'boss_victory';
       },
       finishGameNow: () => this.finishGame(),
       setSafetyWarning: (active: boolean) => this.fallback.setSimulatedSafetyWarning(active),
