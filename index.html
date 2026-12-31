@@ -195,14 +195,6 @@
                   <input type="checkbox" id="toggle-privacy-filter" class="switch-input" checked />
                 </label>
 
-                <label class="toggle-item" for="toggle-voice-readout">
-                  <div class="toggle-copy">
-                    <strong>語音讀題助手</strong>
-                    <small>出題時自動朗讀乘法算式（Web Speech API）</small>
-                  </div>
-                  <input type="checkbox" id="toggle-voice-readout" class="switch-input" checked />
-                </label>
-
                 <label class="toggle-item" for="toggle-auto-jog">
                   <div class="toggle-copy">
                     <strong>後備自動慢跑開關</strong>
@@ -546,6 +538,9 @@
             <span class="step-pill" id="rem-step-2">2 再答一次</span>
             <span class="step-pill" id="rem-step-3">3 口訣解說</span>
           </div>
+
+          <!-- Visual Diagram for Word Problems (Groups vs Addition) -->
+          <div id="rem-visual-diagram" class="rem-visual-diagram hidden" aria-label="應用題圖像解說"></div>
 
           <!-- Step 1 & Step 2 Multiple-Choice View -->
           <div id="rem-quiz-panel" class="rem-panel">

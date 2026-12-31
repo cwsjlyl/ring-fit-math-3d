@@ -7,11 +7,23 @@ export interface RemediationStep {
   options: Array<{ label: string; isCorrect: boolean }>;
 }
 
+export interface RemediationVisualDiagram {
+  kind: 'multiply' | 'add';
+  a: number;
+  b: number;
+  emoji: string;
+  container: string;
+  item: string;
+  unit: string;
+  caption: string;
+}
+
 export interface RemediationPlan {
   step1: RemediationStep;
   step2: RemediationStep;
   equation: string;
   textExplanation: string;
+  visualDiagram?: RemediationVisualDiagram;
 }
 
 export interface MathQuestion {
@@ -19,6 +31,7 @@ export interface MathQuestion {
   a: number;
   b: number;
   product: number;
+  operation?: 'multiply' | 'add';
   mode: QuestionMode;
   prompt: string;
   speechText?: string;
@@ -71,15 +84,16 @@ const TIER_BASES: Record<DifficultyTier, number[]> = {
  * Single-digit multiplication pedagogy engine with:
  * - Tiered difficulty pools (Basic 2/5/10, Intermediate 3/4/6, Advanced 7/8/9, All 1-9)
  * - Standard product & Reverse fill-in-the-blank modes
- * - Optional Ultra-Short Life Word Problems on Boss gates (explicitly pairing a+b add-vs-multiply trap)
- * - Pedagogical distractors (adjacent multiples, a+b confusion, common slips)
- * - Weighted mistake review pool including commutative pairs (a×b & b×a)
+ * - Boss Word Problems: 2 Multiplication + 1 guaranteed Addition word problem so students
+ *   genuinely learn to distinguish equal groups (×) from combining two parts (+)
+ * - Visual Diagram remediation (grouped boxes vs. two-part addition) on missed word problems
  */
 export class MathQuizManager {
   private tier: DifficultyTier = 'basic';
   private mode: QuestionMode = 'standard';
   private wordProblemBoss = true;
   private questionCounter = 0;
+  private bossWordProblemCount = 0;
   private lastKey = '';
   private lastScenarioIdx = -1;
   private mistakePool: MistakeEntry[] = [];
@@ -96,6 +110,7 @@ export class MathQuizManager {
 
   public resetSession(): void {
     this.questionCounter = 0;
+    this.bossWordProblemCount = 0;
     this.lastKey = '';
     this.lastScenarioIdx = -1;
     this.mistakePool = [];
@@ -111,7 +126,7 @@ export class MathQuizManager {
     let isReview = false;
 
     // 48% chance to pull from weighted mistake review pool when non-empty
-    if (this.mistakePool.length > 0 && Math.random() < 0.48) {
+    if (!isBossUltimate && this.mistakePool.length > 0 && Math.random() < 0.48) {
       const picked = this.pickFromMistakePool();
       if (picked) {
         a = picked.a;
@@ -127,9 +142,26 @@ export class MathQuizManager {
     }
 
     const isWordProblem = isBossUltimate && this.wordProblemBoss;
+    // In every 3-HP Boss fight, make the 2nd Boss word problem (index 1 mod 3) an ADDITION word problem!
+    const isBossAddition = isWordProblem && this.bossWordProblemCount % 3 === 1;
+    if (isWordProblem) {
+      this.bossWordProblemCount += 1;
+    }
+
+    const operation: 'multiply' | 'add' = isBossAddition ? 'add' : 'multiply';
     const product = a * b;
-    const correctValue = this.mode === 'standard' ? product : b;
-    const distractors = this.buildScientificDistractors(a, b, product, this.mode, isWordProblem);
+    const sum = a + b;
+    const correctValue = isBossAddition ? sum : this.mode === 'standard' ? product : b;
+
+    let distractors: [number, number];
+    if (isBossAddition) {
+      // Deliberate multiply-vs-add trap: pair a*b with a+b+2!
+      const mulTrap = product !== sum ? product : sum + 3;
+      const nearSum = sum + 2 !== mulTrap ? sum + 2 : sum + 1;
+      distractors = [mulTrap, nearSum];
+    } else {
+      distractors = this.buildScientificDistractors(a, b, product, this.mode, isWordProblem);
+    }
 
     const rawChoices = [correctValue, distractors[0], distractors[1]];
     // Fisher-Yates shuffle for fair lane distribution
@@ -140,23 +172,23 @@ export class MathQuizManager {
 
     const correctLane = rawChoices.indexOf(correctValue) as 0 | 1 | 2;
     let prompt = this.mode === 'standard' ? `${a} × ${b} = ?` : `${a} × ? = ${product}`;
-    let speechText: string | undefined;
     let scenario: WordProblemScenario | undefined;
 
     if (isWordProblem) {
       scenario = this.pickWordProblemScenario();
-      if (this.mode === 'standard') {
+      if (isBossAddition) {
+        prompt = `${scenario.emoji} 原本有 ${a} ${scenario.unit}${scenario.item}，再加多 ${b} ${scenario.unit}，共有幾多${scenario.unit}？`;
+      } else if (this.mode === 'standard') {
         prompt = `${scenario.emoji} 每${scenario.container}${scenario.item}有 ${a} ${scenario.unit}，${scenario.verb} ${b} ${scenario.container}共有幾多${scenario.unit}？`;
-        speechText = `每${scenario.container}${scenario.item}有 ${a} ${scenario.unit}，${scenario.verb} ${b} ${scenario.container}共有幾多${scenario.unit}？`;
       } else {
         prompt = `${scenario.emoji} 每${scenario.container}${scenario.item}有 ${a} ${scenario.unit}，要${scenario.verb}幾多${scenario.container}先夠 ${product} ${scenario.unit}？`;
-        speechText = `每${scenario.container}${scenario.item}有 ${a} ${scenario.unit}，要${scenario.verb}幾多${scenario.container}先夠 ${product} ${scenario.unit}？`;
       }
     }
 
-    const fullEquation = `${a} × ${b} = ${product}`;
-    const explanation =
-      this.mode === 'standard'
+    const fullEquation = isBossAddition ? `${a} + ${b} = ${sum}` : `${a} × ${b} = ${product}`;
+    const explanation = isBossAddition
+      ? `原本 ${a} ${scenario?.unit ?? '個'} 加多 ${b} ${scenario?.unit ?? '個'}，合埋一共有 ${sum} ${scenario?.unit ?? '個'}！`
+      : this.mode === 'standard'
         ? `${a} 行 × 每行 ${b} 粒金幣，數一數一共有 ${product} 粒！`
         : `${product} 粒金幣排成 ${a} 行，每行有 ${b} 粒，所以空格係 ${b}！`;
 
@@ -167,9 +199,9 @@ export class MathQuizManager {
       a,
       b,
       product,
+      operation,
       mode: this.mode,
       prompt,
-      speechText,
       fullEquation,
       explanation,
       correctValue,
@@ -244,17 +276,52 @@ export class MathQuizManager {
 
     // Step 1: Conceptual / scaffold multiple-choice question
     let step1: RemediationStep;
-    if (question.isWordProblem && question.scenario && mode === 'standard') {
+    let visualDiagram: RemediationVisualDiagram | undefined;
+    const isAdd = question.operation === 'add';
+
+    if (question.isWordProblem && question.scenario) {
       const s = question.scenario;
-      step1 = {
-        badge: '第 1 / 2 題・辨認乘定加！',
-        prompt: `${s.emoji} 每${s.container}${s.item}有 ${a} ${s.unit}，共 ${b} ${s.container}，應該用邊條算式？`,
-        options: shuffle([
-          { label: `${a} × ${b}（乘數）`, isCorrect: true },
-          { label: `${a} + ${b}（加數）`, isCorrect: false },
-          { label: `${a} × ${Math.max(1, b - 1)}`, isCorrect: false },
-        ]),
-      };
+      if (isAdd) {
+        visualDiagram = {
+          kind: 'add',
+          a,
+          b,
+          emoji: s.emoji,
+          container: s.container,
+          item: s.item,
+          unit: s.unit,
+          caption: `「原本有 ${a} ${s.unit}，再加多 ${b} ${s.unit}」係兩份合埋一齊（唔係每組重複），要用【加法 +】！`,
+        };
+        step1 = {
+          badge: '第 1 / 2 題・睇圖辨認用「加」定「乘」！',
+          prompt: `${s.emoji} 原本有 ${a} ${s.unit}${s.item}，再加多 ${b} ${s.unit}，應該用邊條算式？`,
+          options: shuffle([
+            { label: `${a} + ${b}（加數・兩份合埋）`, isCorrect: true },
+            { label: `${a} × ${b}（乘數・每組一樣重複）`, isCorrect: false },
+            { label: `${a} + ${b + 1}`, isCorrect: false },
+          ]),
+        };
+      } else {
+        visualDiagram = {
+          kind: 'multiply',
+          a,
+          b,
+          emoji: s.emoji,
+          container: s.container,
+          item: s.item,
+          unit: s.unit,
+          caption: `「每${s.container}有 ${a} ${s.unit}，共有 ${b} ${s.container}」每組一樣多（重複相加），要用【乘法 ×】！`,
+        };
+        step1 = {
+          badge: '第 1 / 2 題・睇圖辨認用「乘」定「加」！',
+          prompt: `${s.emoji} 每${s.container}${s.item}有 ${a} ${s.unit}，共 ${b} ${s.container}，應該用邊條算式？`,
+          options: shuffle([
+            { label: `${a} × ${b}（乘數・每組一樣重複）`, isCorrect: true },
+            { label: `${a} + ${b}（加數・兩份合埋）`, isCorrect: false },
+            { label: `${a} × ${Math.max(1, b - 1)}`, isCorrect: false },
+          ]),
+        };
+      }
     } else if (b > 1) {
       const prevProd = a * (b - 1);
       const wrong1 = b !== a ? b : a + 2;
@@ -295,8 +362,10 @@ export class MathQuizManager {
     };
 
     const textExplanation =
-      question.isWordProblem && question.scenario && mode === 'standard'
-        ? `記實口訣！「每${question.scenario.container}有 ${a} ${question.scenario.unit}、共 ${b} ${question.scenario.container}」即係 ${b} 個 ${a} 連加，要用乘數 ${a} × ${b} = ${product}，唔好用加數（${a} + ${b} = ${a + b}）呀！`
+      question.isWordProblem && question.scenario
+        ? isAdd
+          ? `睇圖就明！原本有 ${a} ${question.scenario.unit}，再加多 ${b} ${question.scenario.unit}，係兩份合埋，所以用加法：${a} + ${b} = ${a + b}（唔係乘數 ${a} × ${b} = ${product}）！`
+          : `睇圖就明！每${question.scenario.container}一樣有 ${a} ${question.scenario.unit}，共有 ${b} ${question.scenario.container}（${b} 組 ${a} 連加），所以用乘法：${a} × ${b} = ${product}（唔係加數 ${a} + ${b} = ${a + b}）！`
         : mode === 'standard'
           ? b > 1
             ? `因為 ${a} × ${b - 1} = ${a * (b - 1)}，再加多 1 個 ${a}（${a * (b - 1)} + ${a} = ${product}），所以 ${a} × ${b} = ${product}！`
@@ -306,8 +375,9 @@ export class MathQuizManager {
     return {
       step1,
       step2,
-      equation: `${a} × ${b} = ${product}`,
+      equation: isAdd ? `${a} + ${b} = ${a + b}` : `${a} × ${b} = ${product}`,
       textExplanation,
+      visualDiagram,
     };
   }
 

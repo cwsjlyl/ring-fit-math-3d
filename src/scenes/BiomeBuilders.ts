@@ -457,29 +457,239 @@ export function createVolcanoLavaWaterfallGroup(uTime: { value: number }): THREE
 }
 
 /* ============================================================================
-   3. GALAXY / STARLIGHT BIOME PROPS (Luminous Cosmic Neon Adventure)
+   3. GALAXY / STARLIGHT BIOME PROPS (Super Mario Galaxy × Ring Fit Aesthetic)
    ============================================================================ */
 
-/** Glowing ringed pastel-violet/cyan planet on the Galaxy horizon (1 draw call!) */
+/** Stylized Ringed Gas-Giant Planets (warm gold/amber Saturn + cool teal planet + golden moon) */
 export function createRingedPlanetVistaGeometry(): THREE.BufferGeometry {
   return mergeParts([
-    { geo: new THREE.SphereGeometry(14, 16, 14), color: 0x8b5cf6, pos: [0, 0, 0] },
-    { geo: new THREE.TorusGeometry(22, 2.2, 6, 28), color: 0x38bdf8, pos: [0, 0, 0], rot: [1.28, 0.32, 0] },
-    { geo: new THREE.TorusGeometry(26.5, 0.9, 6, 28), color: 0xf0abfc, pos: [0, 0, 0], rot: [1.28, 0.32, 0] },
-    { geo: new THREE.SphereGeometry(3.4, 10, 10), color: 0xfde047, pos: [-24, 11, 4] },
+    // Main warm golden-orange ringed gas giant
+    { geo: new THREE.SphereGeometry(14.5, 18, 16), color: 0xf59e0b, pos: [0, 0, 0] },
+    { geo: new THREE.TorusGeometry(23, 2.4, 6, 30), color: 0xffd166, pos: [0, 0, 0], rot: [1.26, 0.34, 0] },
+    { geo: new THREE.TorusGeometry(28, 1.1, 6, 30), color: 0xf07eff, pos: [0, 0, 0], rot: [1.26, 0.34, 0] },
+    // Secondary cool teal ringed planet on the left sky
+    { geo: new THREE.SphereGeometry(9.5, 14, 12), color: 0x22d3ee, pos: [-54, -6, 12] },
+    { geo: new THREE.TorusGeometry(15.2, 1.3, 6, 24), color: 0xbae6fd, pos: [-54, -6, 12], rot: [1.18, -0.4, 0] },
+    // Luminous golden moon
+    { geo: new THREE.SphereGeometry(3.8, 10, 10), color: 0xfef08a, pos: [-22, 14, 6] },
   ]);
 }
 
-/** Crystalline star-pillars + glowing cosmic flora & floating neon ring */
+/** Massive tilted rotating Spiral Galaxy in the cosmic background vista (1 draw call!) */
+export function createSpiralGalaxyVistaMesh(uTime: { value: number }): THREE.Mesh {
+  const geo = new THREE.PlaneGeometry(140, 140);
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uTime },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+        float angle = atan(p.y, p.x);
+        float spiral = sin(angle * 3.0 + r * 9.5 - uTime * 0.45) * 0.5 + 0.5;
+        float arms = pow(spiral, 1.8) * smoothstep(1.0, 0.12, r);
+        float core = exp(-r * 4.2);
+        vec3 col = mix(vec3(0.30, 0.93, 0.92), vec3(0.94, 0.49, 1.0), smoothstep(0.15, 0.75, r));
+        col = mix(col, vec3(1.0, 0.90, 0.55), clamp(core * 1.15, 0.0, 1.0));
+        float alpha = clamp(arms * 0.62 + core * 0.92, 0.0, 0.95) * smoothstep(1.0, 0.65, r);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(-18, 22, -138);
+  mesh.rotation.set(-0.55, 0.25, 0.35);
+  return mesh;
+}
+
+/** Multi-layered twinkling cosmic starfield (420 stars in 1 single Points draw call!) */
+export function createTwinklingStarfieldPoints(uTime: { value: number }): THREE.Points {
+  const count = 420;
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const phases = new Float32Array(count);
+  const palette = [new THREE.Color(0x4deeea), new THREE.Color(0xf07eff), new THREE.Color(0xffd166), new THREE.Color(0xffffff)];
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = (Math.random() - 0.5) * 240;
+    positions[i * 3 + 1] = 4 + Math.random() * 95;
+    positions[i * 3 + 2] = -20 - Math.random() * 145;
+    const c = palette[i % palette.length];
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+    phases[i] = Math.random() * 6.283;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uTime },
+    vertexShader: `
+      attribute vec3 color;
+      attribute float aPhase;
+      uniform float uTime;
+      varying vec3 vColor;
+      varying float vTwinkle;
+      void main() {
+        vColor = color;
+        vTwinkle = 0.55 + 0.45 * sin(uTime * 3.2 + aPhase);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp((240.0 / -mv.z) * (0.7 + 0.5 * vTwinkle), 2.0, 9.0);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vColor;
+      varying float vTwinkle;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        if (d > 0.5) discard;
+        float glow = smoothstep(0.5, 0.05, d);
+        gl_FragColor = vec4(vColor, glow * vTwinkle);
+      }
+    `,
+  });
+  return new THREE.Points(geo, mat);
+}
+
+/** Stylized glowing blue-white streaking Comet with fading tail (1 draw call!) */
+export function createGalaxyCometMesh(): THREE.Mesh {
+  const geo = mergeParts([
+    { geo: new THREE.SphereGeometry(0.9, 10, 10), color: 0xffffff, pos: [0, 0, 0] },
+    { geo: new THREE.ConeGeometry(0.95, 11.5, 8), color: 0x4deeea, pos: [5.8, 2.2, 0], rot: [0, 0, -1.2] },
+    { geo: new THREE.ConeGeometry(0.55, 15.0, 6), color: 0xf07eff, pos: [7.5, 2.9, 0], rot: [0, 0, -1.2] },
+  ]);
+  const mesh = new THREE.Mesh(
+    geo,
+    new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.92 }),
+  );
+  mesh.position.set(45, 36, -85);
+  return mesh;
+}
+
+/**
+ * Monumental Ornate Cosmic Stone Gateway with Swirling Cyan/Violet Warp Vortex Portal Shader
+ * + Flanking Golden Grind Rails + Floating Golden Energy Rings!
+ */
+export function createGalaxyPortalVistaGroup(uTime: { value: number }): THREE.Group {
+  const group = new THREE.Group();
+  const frameGeo = mergeParts([
+    // Ornate weathered cosmic stone archway
+    { geo: new THREE.CylinderGeometry(1.4, 2.1, 8.2, 8), color: 0x6366f1, pos: [-7.2, 4.1, 0] },
+    { geo: new THREE.CylinderGeometry(1.4, 2.1, 8.2, 8), color: 0x6366f1, pos: [7.2, 4.1, 0] },
+    { geo: new THREE.TorusGeometry(7.2, 1.15, 8, 20, Math.PI), color: 0x818cf8, pos: [0, 7.6, 0] },
+    { geo: new THREE.TorusGeometry(7.4, 0.35, 6, 20, Math.PI), color: 0xffd166, pos: [0, 7.6, 0.85] },
+    // Distant Domed Astronomical Observatory perched on a cosmic cliff left of portal!
+    { geo: new THREE.CylinderGeometry(5.5, 7.2, 7.5, 10), color: 0x4338ca, pos: [-22, 6, -12] },
+    { geo: new THREE.SphereGeometry(5.6, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), color: 0x38bdf8, pos: [-22, 9.8, -12] },
+    { geo: new THREE.CylinderGeometry(0.9, 1.1, 6.2, 8), color: 0xffd166, pos: [-18.5, 12.2, -9], rot: [0.3, 0, -0.7] },
+  ]);
+  group.add(
+    new THREE.Mesh(
+      frameGeo,
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.38,
+        emissive: 0x4f46e5,
+        emissiveIntensity: 0.25,
+      }),
+    ),
+  );
+
+  // Custom Animated Swirling Cyan & Violet Vortex Warp Portal Shader!
+  const vortexMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uTime },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+        float a = atan(p.y, p.x);
+        float swirl = sin(a * 5.0 + r * 12.0 - uTime * 4.5) * 0.5 + 0.5;
+        vec3 col = mix(vec3(0.30, 0.93, 0.92), vec3(0.94, 0.49, 1.0), swirl);
+        col = mix(col, vec3(1.0, 0.96, 0.8), exp(-r * 3.8));
+        float alpha = smoothstep(1.0, 0.2, r) * (0.35 + 0.5 * swirl);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  const vortex = new THREE.Mesh(new THREE.CircleGeometry(6.8, 24), vortexMat);
+  vortex.position.set(0, 7.6, -0.2);
+  group.add(vortex);
+
+  group.position.set(0, -0.1, -112);
+  return group;
+}
+
+/**
+ * Floating Stylized Crystal Rock Islands + Ancient Observatory Columns + Glowing Chevron Banners
+ * + Curved Metallic Golden Grind Rails & Floating Golden Hoop Rings (1 InstancedMesh draw call!)
+ */
 export function createStarPillarAndFloraGeometry(): THREE.BufferGeometry {
   return mergeParts([
-    { geo: new THREE.CylinderGeometry(0.45, 0.78, 5.6, 6), color: 0x4f46e5, pos: [0, 2.8, 0] },
-    { geo: new THREE.OctahedronGeometry(0.95, 0), color: 0x38bdf8, pos: [0, 6.5, 0] },
-    { geo: new THREE.TorusGeometry(1.35, 0.12, 6, 20), color: 0xf0abfc, pos: [0, 6.5, 0], rot: [Math.PI * 0.4, 0.3, 0] },
-    // Bioluminescent cosmic mushroom beside pillar
-    { geo: new THREE.CylinderGeometry(0.18, 0.24, 1.1, 6), color: 0xc4b5fd, pos: [1.25, 0.55, 0.4] },
-    { geo: new THREE.SphereGeometry(0.75, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), color: 0x22d3ee, pos: [1.25, 1.05, 0.4] },
+    // Chunky floating rock island studded with glowing cyan/gold bottom crystals
+    { geo: new THREE.CylinderGeometry(2.1, 1.35, 1.6, 7), color: 0x4c1d95, pos: [0, 3.2, 0] },
+    { geo: new THREE.CylinderGeometry(2.15, 2.05, 0.35, 7), color: 0x38bdf8, pos: [0, 4.1, 0] },
+    { geo: new THREE.OctahedronGeometry(0.65, 0), color: 0x4deeea, pos: [-0.6, 1.85, 0.3], scale: [0.65, 1.5, 0.65] },
+    { geo: new THREE.OctahedronGeometry(0.55, 0), color: 0xffd166, pos: [0.65, 1.95, -0.2], scale: [0.6, 1.4, 0.6] },
+
+    // Weathered cosmic stone column + glowing golden hoop ring + star crystal atop island
+    { geo: new THREE.CylinderGeometry(0.45, 0.65, 4.6, 6), color: 0x6366f1, pos: [0, 6.4, 0] },
+    { geo: new THREE.OctahedronGeometry(0.88, 0), color: 0xffd166, pos: [0, 9.6, 0] },
+    { geo: new THREE.TorusGeometry(1.45, 0.14, 6, 20), color: 0xffd166, pos: [0, 9.6, 0], rot: [0.35, 0.4, 0] },
+
+    // Sleek Golden Grind Rail segment & Floating Star Boost Pad with vertical golden thruster jet!
+    { geo: new THREE.CylinderGeometry(0.11, 0.11, 10.0, 6), color: 0xffd166, pos: [-1.85, 1.15, 0], rot: [Math.PI * 0.5, 0, 0] },
+    { geo: new THREE.CylinderGeometry(0.85, 0.75, 0.22, 5), color: 0xffd166, pos: [-1.2, 0.95, 1.4] },
+    { geo: new THREE.ConeGeometry(0.42, 1.1, 6), color: 0x4deeea, pos: [-1.2, 0.35, 1.4], rot: [Math.PI, 0, 0] },
   ]);
+}
+
+/** Chunky glossy glowing yellow 3D Nintendo-style Star Collectible (used in Galaxy biome!) */
+export function createCollectibleStarGeometry(): THREE.BufferGeometry {
+  const parts: PartItem[] = [
+    { geo: new THREE.OctahedronGeometry(0.38, 0), color: 0xffd166, scale: [1.05, 1.05, 0.55] },
+    // 5 chunky golden star points
+    { geo: new THREE.ConeGeometry(0.22, 0.52, 5), color: 0xffe066, pos: [0, 0.44, 0] },
+    { geo: new THREE.ConeGeometry(0.22, 0.52, 5), color: 0xffe066, pos: [0.42, 0.14, 0], rot: [0, 0, -1.26] },
+    { geo: new THREE.ConeGeometry(0.22, 0.52, 5), color: 0xffe066, pos: [-0.42, 0.14, 0], rot: [0, 0, 1.26] },
+    { geo: new THREE.ConeGeometry(0.22, 0.52, 5), color: 0xffe066, pos: [0.26, -0.36, 0], rot: [0, 0, -2.51] },
+    { geo: new THREE.ConeGeometry(0.22, 0.52, 5), color: 0xffe066, pos: [-0.26, -0.36, 0], rot: [0, 0, 2.51] },
+    // Cute stylized dark Nintendo-star eyes
+    { geo: new THREE.CapsuleGeometry(0.04, 0.1, 4, 6), color: 0x1e293b, pos: [-0.11, 0.04, 0.2] },
+    { geo: new THREE.CapsuleGeometry(0.04, 0.1, 4, 6), color: 0x1e293b, pos: [0.11, 0.04, 0.2] },
+  ];
+  return mergeParts(parts);
 }
 
 /* ============================================================================

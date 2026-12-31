@@ -406,8 +406,10 @@ function makeVolcanoTrailTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Galaxy Biome Trail: Deep cosmic indigo-violet starlight track with luminous
- * neon-cyan & magenta constellation dashes!
+ * Starlight / Galaxy Track Trail (Super Mario Galaxy × Ring Fit):
+ * Sleek iridescent crystal-glass road bordered by glowing cyan (#4DEEEA) → magenta (#F07EFF)
+ * → warm gold (#FFD166) neon rails, etched glowing constellation star-and-line diagrams,
+ * and luminous multi-color boost chevron strips (>>>)!
  */
 function makeGalaxyTrailTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -415,24 +417,87 @@ function makeGalaxyTrailTexture(): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
+  // Iridescent glass road base gradient
   const grad = ctx.createLinearGradient(0, 0, 512, 0);
-  grad.addColorStop(0.0, '#a855f7');
-  grad.addColorStop(0.06, '#2e1065');
-  grad.addColorStop(0.5, '#3b1d7a');
-  grad.addColorStop(0.94, '#2e1065');
-  grad.addColorStop(1.0, '#a855f7');
+  grad.addColorStop(0.0, '#ffd166');
+  grad.addColorStop(0.035, '#4deeea');
+  grad.addColorStop(0.08, '#281866');
+  grad.addColorStop(0.28, '#3b248c');
+  grad.addColorStop(0.5, '#4c2ca8');
+  grad.addColorStop(0.72, '#3b248c');
+  grad.addColorStop(0.92, '#281866');
+  grad.addColorStop(0.965, '#f07eff');
+  grad.addColorStop(1.0, '#ffd166');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Sparkling starfield embedded in the cosmic glass track
-  for (let i = 0; i < 160; i++) {
-    ctx.fillStyle = i % 3 === 0 ? '#38bdf8' : i % 3 === 1 ? '#f0abfc' : '#fef08a';
+  // Subtle diagonal glass reflection sheen bands
+  const sheen = ctx.createLinearGradient(0, 0, 512, 512);
+  sheen.addColorStop(0.0, 'rgba(77, 238, 234, 0.14)');
+  sheen.addColorStop(0.35, 'rgba(240, 126, 255, 0.18)');
+  sheen.addColorStop(0.7, 'rgba(255, 209, 102, 0.14)');
+  sheen.addColorStop(1.0, 'rgba(77, 238, 234, 0.12)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(28, 0, 456, 512);
+
+  // Glowing neon border edge rails (cyan left, magenta right, gold outer trim)
+  ctx.fillStyle = '#4deeea';
+  ctx.fillRect(18, 0, 10, 512);
+  ctx.fillStyle = '#f07eff';
+  ctx.fillRect(484, 0, 10, 512);
+
+  // Etched glowing constellation star-and-line diagrams across the glass surface!
+  const constellations: Array<Array<[number, number]>> = [
+    [[74, 62], [116, 118], [94, 186], [148, 224], [104, 286]],
+    [[230, 48], [278, 96], [244, 158], [292, 208], [254, 272]],
+    [[378, 86], [428, 134], [392, 198], [442, 266], [396, 336]],
+    [[112, 344], [164, 396], [132, 464]],
+    [[310, 340], [362, 392], [326, 468]],
+  ];
+  ctx.strokeStyle = 'rgba(186, 230, 253, 0.52)';
+  ctx.lineWidth = 2.2;
+  for (const pts of constellations) {
     ctx.beginPath();
-    ctx.arc((i * 97) % 512, (i * 163) % 512, 1.5 + (i % 3), 0, Math.PI * 2);
+    pts.forEach(([x, y], idx) => (idx === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+    ctx.stroke();
+    for (const [x, y] of pts) {
+      ctx.fillStyle = '#fff9c4';
+      ctx.beginPath();
+      ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(77, 238, 234, 0.45)';
+      ctx.beginPath();
+      ctx.arc(x, y, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Sparkling starlight dust
+  for (let i = 0; i < 140; i++) {
+    ctx.fillStyle = i % 3 === 0 ? '#4deeea' : i % 3 === 1 ? '#f07eff' : '#ffd166';
+    ctx.beginPath();
+    ctx.arc(30 + ((i * 97) % 452), (i * 163) % 512, 1.4 + (i % 3) * 0.8, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  drawLaneDashesAndChevron(ctx, 'rgba(56, 189, 248, 0.88)', 'rgba(240, 171, 252, 0.62)');
+  // Multi-color glowing chevron boost strips (>>>) along the 3 lanes!
+  const chevColors = ['#4deeea', '#f07eff', '#ffd166'];
+  for (let c = 0; c < 3; c++) {
+    const cy = 96 + c * 156;
+    ctx.strokeStyle = chevColors[c];
+    ctx.lineWidth = 8;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const cx of [106, 256, 406]) {
+      ctx.beginPath();
+      ctx.moveTo(cx - 24, cy + 16);
+      ctx.lineTo(cx, cy - 10);
+      ctx.lineTo(cx + 24, cy + 16);
+      ctx.stroke();
+    }
+  }
+
+  drawLaneDashesAndChevron(ctx, 'rgba(77, 238, 234, 0.88)', 'rgba(255, 209, 102, 0.72)');
   return finalizeRepeatTex(canvas, 1, 16, true);
 }
 

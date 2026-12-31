@@ -416,6 +416,7 @@ export class HudController {
     this.remediationStage = 1;
     this.remQuizPanel.classList.remove('hidden');
     this.remExplainPanel.classList.add('hidden');
+    this.renderRemediationVisualDiagram(plan);
     this.updateRemediationStepper(1);
     this.renderRemediationStep(plan.step1);
 
@@ -425,6 +426,53 @@ export class HudController {
       { opacity: [0.85, 1], scale: [0.92, 1], y: [18, 0] },
       { type: 'spring', stiffness: 400, damping: 26 },
     );
+  }
+
+  private renderRemediationVisualDiagram(plan: RemediationPlan): void {
+    const el = document.getElementById('rem-visual-diagram');
+    if (!el) return;
+    const vd = plan.visualDiagram;
+    if (!vd) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+
+    el.classList.remove('hidden');
+    if (vd.kind === 'add') {
+      const groupA = vd.emoji.repeat(Math.min(12, vd.a));
+      const groupB = vd.emoji.repeat(Math.min(12, vd.b));
+      el.innerHTML = `
+        <div class="vd-row vd-add">
+          <div class="vd-group-box vd-part-a">
+            <span class="vd-group-title">原本有 ${vd.a} ${vd.unit}</span>
+            <div class="vd-emojis">${groupA}</div>
+          </div>
+          <span class="vd-op-badge vd-op-add">＋</span>
+          <div class="vd-group-box vd-part-b">
+            <span class="vd-group-title">再加多 ${vd.b} ${vd.unit}</span>
+            <div class="vd-emojis">${groupB}</div>
+          </div>
+        </div>
+        <p class="vd-caption">${vd.caption}</p>
+      `;
+    } else {
+      const boxes: string[] = [];
+      const shownGroups = Math.min(vd.b, 9);
+      const icons = vd.emoji.repeat(Math.min(10, vd.a));
+      for (let i = 1; i <= shownGroups; i++) {
+        boxes.push(`
+          <div class="vd-group-box vd-mul-box">
+            <span class="vd-group-title">第 ${i} ${vd.container}（${vd.a}${vd.unit}）</span>
+            <div class="vd-emojis">${icons}</div>
+          </div>
+        `);
+      }
+      el.innerHTML = `
+        <div class="vd-row vd-mul">${boxes.join('')}</div>
+        <p class="vd-caption">${vd.caption}</p>
+      `;
+    }
   }
 
   public hideTeachingPopup(): void {
@@ -1022,9 +1070,6 @@ export class HudController {
     });
     bindCheckbox('toggle-privacy-filter', (v) => {
       this.config.privacyFilter = v;
-    });
-    bindCheckbox('toggle-voice-readout', (v) => {
-      this.config.voiceReadout = v;
     });
     bindCheckbox('toggle-auto-jog', (v) => {
       this.config.autoJog = v;

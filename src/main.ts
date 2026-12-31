@@ -576,7 +576,7 @@ class RingFitMathApp {
       if (this.state.config.playMode === 'raid' && !this.state.bossDefeated) {
         this.audio.play('boss_hit');
         this.applyRaidBossDamage(45);
-      } else if (question.isBossUltimate && this.state.bossActive && !this.state.bossDefeated) {
+      } else if (this.state.bossActive && !this.state.bossDefeated) {
         const remHp = this.state.damageBoss(1);
         this.audio.play('boss_hit');
         this.scene3d.triggerBossHitProjectile(remHp);
@@ -585,6 +585,7 @@ class RingFitMathApp {
           this.checkRelayOrFinishAfterQuestion();
           return;
         }
+        return;
       }
 
       if (reachedSupernova) {
@@ -805,7 +806,12 @@ class RingFitMathApp {
 
         // Timers & Boss activation
         this.state.elapsedSec += dt;
-        this.state.timeRemainingSec = Math.max(0, this.state.timeRemainingSec - dt);
+        const inStandardBossBattle =
+          this.state.config.playMode === 'standard' && this.state.bossActive && !this.state.bossDefeated;
+        // Hold timer at 1s during active Boss battle so player can finish defeating Boss, scoop dropped coins & reach school!
+        this.state.timeRemainingSec = inStandardBossBattle
+          ? Math.max(1, this.state.timeRemainingSec - dt)
+          : Math.max(0, this.state.timeRemainingSec - dt);
         if (this.state.config.playMode === 'relay' || this.state.config.playMode === 'raid') {
           this.state.relayTimeRemainingSec = Math.max(0, this.state.relayTimeRemainingSec - dt);
           if (this.state.shouldTriggerRelayHandoff() && !this.scene3d.getActiveQuestion()) {
@@ -818,13 +824,14 @@ class RingFitMathApp {
           this.state.timeRemainingSec <= 30
         ) {
           this.state.bossActive = true;
+          this.state.bossCharge = 65;
           this.scene3d.activateBossEncounter();
           this.hud.showCallout('💤 3 血懶惰數字獸 Boss 擋路！快跑蓄力＋答題轟飛佢！', 'fever');
           this.audio.play('fever');
         }
 
         if (this.state.bossActive && !this.state.bossDefeated) {
-          const chargeRate = 12 + input.runIntensity * 24;
+          const chargeRate = 18 + input.runIntensity * 28;
           this.state.bossCharge = Math.min(100, this.state.bossCharge + chargeRate * dt);
         }
 

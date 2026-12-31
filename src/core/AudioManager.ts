@@ -276,43 +276,15 @@ export class AudioManager {
     osc.stop(startTime + duration + 0.02);
   }
 
-  /**
-   * Optional Web Speech API (speechSynthesis) readout for multiplication questions
-   * to reduce visual reading load while running.
-   */
+  /** Voice question readout disabled per user preference */
   public speakQuestion(
-    a: number,
-    b: number,
-    mode: 'standard' | 'reverse',
-    product: number,
-    customSpeechText?: string,
+    _a: number,
+    _b: number,
+    _mode: 'standard' | 'reverse',
+    _product: number,
+    _customSpeechText?: string,
   ): void {
-    if (this.muted || !this.voiceReadout) return;
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      const text =
-        customSpeechText ??
-        (mode === 'standard' ? `${a} 乘 ${b} 等於幾多？` : `${a} 乘幾多等於 ${product}？`);
-      const utter = new SpeechSynthesisUtterance(text);
-      const voices = window.speechSynthesis.getVoices();
-      const zhVoice =
-        voices.find((v) => /zh-HK|yue/i.test(v.lang)) ??
-        voices.find((v) => /zh-TW|zh-Hant/i.test(v.lang)) ??
-        voices.find((v) => /zh/i.test(v.lang));
-      if (zhVoice) {
-        utter.voice = zhVoice;
-        utter.lang = zhVoice.lang;
-      } else {
-        utter.lang = 'zh-HK';
-      }
-      utter.rate = 1.08;
-      utter.pitch = 1.06;
-      utter.volume = 0.85;
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // Gracefully ignore in environments without speech synthesis
-    }
+    // Intentionally silent
   }
 
   public stopSpeech(): void {

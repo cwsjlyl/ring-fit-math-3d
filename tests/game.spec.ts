@@ -62,7 +62,6 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await expect(page.locator('#toggle-word-problem-boss')).toBeChecked();
     await expect(page.locator('#toggle-quiet-mode')).toBeVisible();
     await expect(page.locator('#toggle-privacy-filter')).toBeChecked();
-    await expect(page.locator('#toggle-voice-readout')).toBeChecked();
     await expect(page.locator('#daily-quests-list .quest-pill')).toHaveCount(3);
     await expect(page.locator('#world-selector .seg-btn')).toHaveCount(4);
     await expect(page.locator('#gmode-selector button[data-gmode="raid"]')).toBeVisible();
@@ -272,11 +271,12 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await page.waitForTimeout(240);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/03b-desktop-boss-word-problem.png` });
 
-    // Trigger Wrong Answer -> verify unhurried 2-MC-question + concise text explanation flow!
+    // Trigger Wrong Answer on Boss Word Problem -> verify visual diagram + 2-MC-question + explanation flow!
     await page.evaluate(() => {
       window.__RING_FIT_DEBUG__?.resolveCurrentGate(false);
     });
     await expect(page.locator('#teaching-overlay')).toHaveClass(/active/);
+    await expect(page.locator('#rem-visual-diagram')).toBeVisible();
     await expect(page.locator('#rem-badge')).toContainText('1 / 2');
     await page.waitForTimeout(280);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/04a-desktop-wrong-mc-step1.png` });
@@ -295,7 +295,12 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     await page.locator('#btn-teaching-continue').click();
     await expect(page.locator('#teaching-overlay')).not.toHaveClass(/active/);
 
-    // Switch live in-game to Glacier Adventure & Volcano Adventure biomes -> assert < 60 Draw Calls & capture shots!
+    // Verify 2nd Boss Word Problem is an ADDITION word problem (to test add vs multiply distinction!)
+    const bossAddQ = await page.evaluate(() => window.__RING_FIT_DEBUG__?.spawnQuizNow(true));
+    expect(bossAddQ?.operation).toBe('add');
+    expect(bossAddQ?.prompt).toContain('再加多');
+
+    // Switch live in-game to Glacier, Volcano & Starlight/Galaxy biomes -> assert < 60 Draw Calls & capture shots!
     await page.evaluate(async () => {
       window.__RING_FIT_DEBUG__?.selectWorld('glacier');
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -311,6 +316,18 @@ test.describe('Ring Fit Math 3D — Full Gameplay & Multi-Viewport Verification'
     const volcanoStats = await page.evaluate(() => window.__RING_FIT_DEBUG__?.getRenderStats());
     expect(volcanoStats!.calls).toBeLessThan(60);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/01g-desktop-volcano-biome.png` });
+
+    // Unlock & preview upgraded Starlight / Galaxy Track (Super Mario Galaxy x Ring Fit)!
+    await page.evaluate(async () => {
+      localStorage.setItem('rfm3d_v2_teacher_unlock', '1');
+      // Force select galaxy via ProgressionManager reload or direct teacher unlock button
+      document.getElementById('btn-teacher-unlock')?.click();
+      window.__RING_FIT_DEBUG__?.selectWorld('galaxy');
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    const galaxyStats = await page.evaluate(() => window.__RING_FIT_DEBUG__?.getRenderStats());
+    expect(galaxyStats!.calls).toBeLessThan(60);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/01h-desktop-galaxy-biome.png` });
 
     // Switch back to Canyon & trigger Boss Defeat -> Gold Coin Shower -> 彩雲聖若瑟小學 3D School Finish Line!
     await page.evaluate(() => {

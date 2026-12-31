@@ -22,15 +22,20 @@ import {
 } from './EnvironmentProps';
 import {
   createAuroraRibbonMesh,
+  createCollectibleStarGeometry,
   createCwsjSchoolFinishLandmark,
   createFrozenIceArchGeometry,
+  createGalaxyCometMesh,
+  createGalaxyPortalVistaGroup,
   createGlacierBridgeAndFloesGeometry,
   createGlacierCrystalAndLanternGeometry,
   createGlacierWaterfallAndCaveGroup,
   createHexBasaltColumnsGeometry,
   createRingedPlanetVistaGeometry,
   createSnowPineTreeGeometry,
+  createSpiralGalaxyVistaMesh,
   createStarPillarAndFloraGeometry,
+  createTwinklingStarfieldPoints,
   createVolcanicPropsGeometry,
   createVolcanoArchAndScaffoldGeometry,
   createVolcanoCraterVistaGeometry,
@@ -545,7 +550,9 @@ export class RingFitScene {
   private readonly glowSprites: THREE.Sprite[] = [];
   private readonly goldHaloTex: THREE.CanvasTexture;
 
+  private galaxyComet: THREE.Mesh | null = null;
   private readonly coinInst: THREE.InstancedMesh;
+  private starCoinInst!: THREE.InstancedMesh;
   private readonly coins: CoinData[] = [];
 
   // Object Pools (Zero GC spikes mid-run!)
@@ -967,7 +974,8 @@ export class RingFitScene {
     }
     if (this.roadMat) {
       this.roadMat.map = this.textures.biomeTrails[worldId];
-      this.roadMat.roughness = worldId === 'glacier' ? 0.36 : 0.86;
+      this.roadMat.roughness = worldId === 'galaxy' ? 0.22 : worldId === 'glacier' ? 0.36 : 0.86;
+      this.roadMat.metalness = worldId === 'galaxy' ? 0.24 : 0.04;
       this.roadMat.needsUpdate = true;
     }
     if (this.meadowMat) {
@@ -978,12 +986,18 @@ export class RingFitScene {
     }
     if (this.curbMat) {
       this.curbMat.color.setHex(pal.curbTint);
-      this.curbMat.roughness = worldId === 'glacier' ? 0.22 : 0.86;
+      this.curbMat.roughness = worldId === 'glacier' || worldId === 'galaxy' ? 0.2 : 0.86;
     }
+    this.renderer.toneMappingExposure = worldId === 'galaxy' ? 1.18 : 1.15;
 
     // Swap active biome scenery group instantaneously (0 reload, < 60 draw calls!)
     for (const id of ['canyon', 'glacier', 'volcano', 'galaxy'] as const) {
       this.biomeGroups[id].visible = id === worldId;
+    }
+    if (this.coinInst && this.starCoinInst) {
+      this.coinInst.visible = worldId !== 'galaxy';
+      this.starCoinInst.visible = worldId === 'galaxy';
+      this.syncCoinsInstanceBuffer(0);
     }
     this.syncBiomeLayers(worldId);
 
@@ -1168,6 +1182,10 @@ export class RingFitScene {
 
   public activateBossEncounter(): void {
     if (this.bossVisible) return;
+    if (this.activeGate && !this.activeGate.question.isBossUltimate) {
+      this.gatePool.release(this.activeGate);
+      this.activeGate = null;
+    }
     this.bossVisible = true;
     this.bossFlyingAway = false;
     this.bossUltimateSpawned = false;
@@ -2445,32 +2463,45 @@ export class RingFitScene {
     );
     this.syncBiomeLayers('volcano');
 
-    // ==================== 3. GALAXY TRACK BIOME (星空跑道) ====================
-    // Giant Ringed Pastel-Violet Planet floating in the cosmic sky (1 draw call)
+    // ==================== 3. GALAXY / STARLIGHT TRACK BIOME (星空跑道) ====================
+    // Massive Tilted Rotating Spiral Galaxy in deep space background (1 draw call)
+    this.biomeGroups.galaxy.add(createSpiralGalaxyVistaMesh(this.riverUniforms.uTime));
+
+    // Multi-layered Twinkling Cosmic Starfield (420 stars in 1 Points draw call)
+    this.biomeGroups.galaxy.add(createTwinklingStarfieldPoints(this.riverUniforms.uTime));
+
+    // Monumental Ornate Cosmic Stone Gateway w/ Swirling Cyan/Violet Warp Portal + Domed Observatory (2 draw calls)
+    this.biomeGroups.galaxy.add(createGalaxyPortalVistaGroup(this.riverUniforms.uTime));
+
+    // Dynamic Streaking Blue-White Comet across the cosmic sky (1 draw call)
+    this.galaxyComet = createGalaxyCometMesh();
+    this.biomeGroups.galaxy.add(this.galaxyComet);
+
+    // Stylized Ringed Gas-Giant Planets (warm gold Saturn + cool teal planet + golden moon, 1 draw call)
     const planetMesh = new THREE.Mesh(
       this.track(createRingedPlanetVistaGeometry()),
       this.track(
         new THREE.MeshStandardMaterial({
           vertexColors: true,
-          roughness: 0.35,
+          roughness: 0.32,
           emissive: 0x6366f1,
-          emissiveIntensity: 0.42,
+          emissiveIntensity: 0.36,
         }),
       ),
     );
-    planetMesh.position.set(22, 34, -125);
+    planetMesh.position.set(24, 34, -125);
     this.biomeGroups.galaxy.add(planetMesh);
 
-    // 24 Crystalline Star-Pillars & Bioluminescent Cosmic Mushrooms (1 draw call)
+    // 18 Floating Crystal Rock Islands, Observatory Columns, Golden Grind Rails & Star Boost Pads (1 draw call)
     const galaxyPropSlots: ScenerySlot[] = [];
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 18; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       galaxyPropSlots.push({
-        x: side * (6.2 + (i % 3) * 2.2),
+        x: side * (6.8 + (i % 3) * 2.1),
         y: -0.1,
-        z: 12 - (i / 24) * TRACK_LENGTH,
-        scale: 0.9 + (i % 3) * 0.2,
-        rotY: i * 0.9,
+        z: 12 - (i / 18) * TRACK_LENGTH,
+        scale: 0.92 + (i % 3) * 0.16,
+        rotY: side < 0 ? 0 : Math.PI,
       });
     }
     addBiomeLayer(
@@ -2478,9 +2509,10 @@ export class RingFitScene {
       createStarPillarAndFloraGeometry(),
       new THREE.MeshStandardMaterial({
         vertexColors: true,
-        roughness: 0.28,
+        roughness: 0.24,
+        metalness: 0.25,
         emissive: 0x38bdf8,
-        emissiveIntensity: 0.38,
+        emissiveIntensity: 0.34,
         flatShading: true,
       }),
       galaxyPropSlots,
@@ -2519,6 +2551,24 @@ export class RingFitScene {
     inst.castShadow = false;
     inst.frustumCulled = false;
     inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    // Chunky glossy 3D Nintendo-style Star Collectibles for Starlight/Galaxy biome!
+    const starGeo = this.track(createCollectibleStarGeometry());
+    const starMat = this.track(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.55,
+        metalness: 0.38,
+        roughness: 0.18,
+      }),
+    );
+    this.starCoinInst = new THREE.InstancedMesh(starGeo, starMat, COIN_POOL_SIZE);
+    this.starCoinInst.castShadow = false;
+    this.starCoinInst.frustumCulled = false;
+    this.starCoinInst.visible = false;
+    this.starCoinInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.scene.add(this.starCoinInst);
 
     for (let i = 0; i < COIN_POOL_SIZE; i++) {
       this.coins.push({
@@ -2858,6 +2908,12 @@ export class RingFitScene {
         if (r.z > 22) r.z -= TRACK_LENGTH;
       }
       this.syncBoulderInstances(this.boulderInst);
+    } else if (this.currentWorld === 'galaxy' && this.galaxyComet) {
+      this.galaxyComet.position.x -= dt * 26;
+      this.galaxyComet.position.y -= dt * 7;
+      if (this.galaxyComet.position.x < -75) {
+        this.galaxyComet.position.set(68, 42 + Math.random() * 14, -75 - Math.random() * 35);
+      }
     }
   }
 
@@ -2957,21 +3013,22 @@ export class RingFitScene {
 
   private syncCoinsInstanceBuffer(_dt: number): void {
     const now = performance.now() * 0.0045;
+    const activeInst = this.currentWorld === 'galaxy' && this.starCoinInst ? this.starCoinInst : this.coinInst;
     for (let i = 0; i < COIN_POOL_SIZE; i++) {
       const c = this.coins[i];
       if (!c.active) {
         this.dummy.scale.set(0, 0, 0);
         this.dummy.updateMatrix();
-        this.coinInst.setMatrixAt(i, this.dummy.matrix);
+        activeInst.setMatrixAt(i, this.dummy.matrix);
         continue;
       }
       this.dummy.position.set(c.x, c.y + Math.sin(now + c.spinOffset) * 0.14, c.z);
       this.dummy.rotation.set(0, now + c.spinOffset, 0);
       this.dummy.scale.set(1, 1, 1);
       this.dummy.updateMatrix();
-      this.coinInst.setMatrixAt(i, this.dummy.matrix);
+      activeInst.setMatrixAt(i, this.dummy.matrix);
     }
-    this.coinInst.instanceMatrix.needsUpdate = true;
+    activeInst.instanceMatrix.needsUpdate = true;
   }
 
   private updateActiveGate(
